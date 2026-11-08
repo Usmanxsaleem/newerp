@@ -1,0 +1,9 @@
+Plastic Bottle ERP v3.2 — Import navigation visibility fix
+
+- Added a persistent “Import Excel / PDF” button in the main page header.
+- Added a bright “Import Excel / PDF” shortcut at the top of the left sidebar, outside the scrollable module list.
+- Added cache-busting version query strings to CSS and JavaScript URLs to reduce stale browser asset problems.
+- Kept the existing Data Import sidebar route and Historical Data Import workflow.
+- Version label updated to v3.2 Client Review Build.
+
+Testing note: this patch makes the entry point visibly available in the UI source. The ZIP was not tested on the client's computer.

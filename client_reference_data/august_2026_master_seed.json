@@ -1,0 +1,199 @@
+{
+  "customers": [
+    "BADAR",
+    "REHAN FOODS",
+    "UNI CRYSTAL",
+    "GAZA WATER",
+    "ARIZLY",
+    "ARABIAN FOODS SADIQABAD",
+    "SARDAR TRADERS",
+    "ICE BERG",
+    "HAZARA HERBS",
+    "KHYBER FOODS",
+    "PANASIA",
+    "SBAYA LINE",
+    "NAVEED SADIQABAD",
+    "SHEHRYAR LHR",
+    "NISAR SHB",
+    "PINE WATER",
+    "MOK",
+    "WILLY FOODS"
+  ],
+  "products": [
+    {
+      "name": "500ML 30.5G BOTTLE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "CAPS",
+      "kind": "raw",
+      "stock_category": "raw",
+      "unit": "pcs"
+    },
+    {
+      "name": "5L JUICE MIX",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "2L JUICE PURE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "SEAL",
+      "kind": "raw",
+      "stock_category": "raw",
+      "unit": "pcs"
+    },
+    {
+      "name": "500ML PURE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "1500ML PURE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "1500ML MIX",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "75G PURE PREFORM",
+      "kind": "finished",
+      "stock_category": "preform",
+      "unit": "pcs"
+    },
+    {
+      "name": "800ML SIRKA",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "1500ML MIX BLUE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "500ML MIX BLUE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "SHRINK WRAP",
+      "kind": "raw",
+      "stock_category": "raw",
+      "unit": "pcs"
+    },
+    {
+      "name": "28G MIX BLUE",
+      "kind": "finished",
+      "stock_category": "preform",
+      "unit": "pcs"
+    },
+    {
+      "name": "14G MIX BLUE",
+      "kind": "finished",
+      "stock_category": "preform",
+      "unit": "pcs"
+    },
+    {
+      "name": "1L 35G BOTTLE",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "250ML DISHWASH",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "48mm cap yellow",
+      "kind": "raw",
+      "stock_category": "raw",
+      "unit": "pcs"
+    },
+    {
+      "name": "220ml pure",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "320ml mix",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "green caps long neck 28mm",
+      "kind": "raw",
+      "stock_category": "raw",
+      "unit": "pcs"
+    },
+    {
+      "name": "120G PREFORM",
+      "kind": "finished",
+      "stock_category": "preform",
+      "unit": "pcs"
+    },
+    {
+      "name": "112G PREFORM",
+      "kind": "finished",
+      "stock_category": "preform",
+      "unit": "pcs"
+    },
+    {
+      "name": "1L 35GM",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "CARTON CAPS",
+      "kind": "raw",
+      "stock_category": "raw",
+      "unit": "pcs"
+    },
+    {
+      "name": "28G PREFORM MIX",
+      "kind": "finished",
+      "stock_category": "preform",
+      "unit": "pcs"
+    },
+    {
+      "name": "800ML",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "500ML",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    },
+    {
+      "name": "5L 120G BOTTLES",
+      "kind": "finished",
+      "stock_category": "bottle",
+      "unit": "pcs"
+    }
+  ],
+  "source": "aug sale.xlsx — customer/product master names only; no historical invoices imported"
+}

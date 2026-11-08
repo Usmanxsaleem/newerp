@@ -1,0 +1,11 @@
+Plastic Bottle ERP v3.2 — Client Requirements Review Build
+
+Package contents: source, clean initialized database, client reference reports, install/start scripts, tests, requirements, and QA/requirements documentation.
+
+The included database is a clean first-run database: 18 customers and 29 product names from the August 2026 sales report; zero quantities and zero transaction history. Suppliers, actual recipe ratios, opening inventory valuation, and purchase history were not present in the supplied sales report and are not fabricated.
+
+Automated checks rerun on 2026-10-29: Python syntax passed; JavaScript syntax passed; 20 automated tests passed; the August XLSX/PDF integration preview and accounting checks passed. Clean Windows installation and browser rendering were not verified in this environment.
+
+This is a review build, not a compiled standalone desktop app. First setup requires Python 3.12 x64 and internet access to install dependencies. Back up existing data before import. Import the Excel report once, and use the PDF only for cross-checking; do not import both as separate sales.
+
+Visible Data Import entry point: header button and blue sidebar shortcut (both route to Historical Data Import). Assets include v3.2 cache-busting query strings. See CHANGELOG_v3_2.txt.
