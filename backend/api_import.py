@@ -7,7 +7,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -72,9 +72,13 @@ async def preview(file: UploadFile = File(...), import_type: str = Form('auto'))
             data = importers.parse_sales_report(rows_, filename)
             if data:
                 kind = 'sales'
-        if data is None:
-            if kind == 'auto':
+        if data is None and kind == 'auto':
+            try:
+                data = importers.parse_template(rows_, 'sales')
+                kind = 'sales'
+            except HTTPException:
                 bad('Could not detect the file type automatically. Choose the type (Customers, Sales, Purchases, ...) and try again.')
+        if data is None:
             data = importers.parse_template(rows_, kind)
         data['sheet'] = sheet
     else:
@@ -309,6 +313,8 @@ def _commit_purchases(c, bid, records, created, default_acc):
         if not text(r.get('invoice_no')):
             c.execute('UPDATE purchases SET bill_no=? WHERE id=?', (f'PUR-{pid:04d}', pid))
         for it in r['items']:
+            if r6(it['qty']) <= 0:
+                bad(f"Bill {r.get('invoice_no') or ''} ({r['supplier']}): quantity must be more than zero.")
             prod = _get_product(c, it, bid, created)
             c.execute('INSERT INTO purchase_lines(purchase_id,product_id,qty,rate,amount) VALUES(?,?,?,?,?)', (pid, prod, r6(it['qty']), r6(it['rate']), r2(it['amount'])))
             lines += 1
@@ -341,7 +347,7 @@ def _commit_products(c, bid, records):
             skipped += 1
             continue
         c.execute('INSERT INTO products(name,category,unit,weight_grams,valuation_rate,sale_rate,reorder_level,opening_qty,opening_date,batch_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
-                  (r['name'], r['category'], r['unit'] or 'pcs', r['weight_grams'], r['valuation_rate'], r['sale_rate'], r['reorder_level'], r['opening_qty'], r.get('opening_date') or '2000-01-01', bid))
+                  (r['name'], r['category'], r['unit'] or 'pcs', max(0, r['weight_grams']), max(0, r['valuation_rate']), max(0, r['sale_rate']), max(0, r['reorder_level']), max(0, r['opening_qty']), r.get('opening_date') or '2000-01-01', bid))
         made += 1
     return {'items_imported': made, 'skipped_existing': skipped}
 
@@ -404,6 +410,8 @@ def undo(bid: int):
         b = one(c, 'SELECT * FROM import_batches WHERE id=?', (bid,))
     if not b or b['status'] != 'imported':
         bad('Only a completed import can be undone.', 409)
+    if b['import_type'] == 'legacy':
+        bad('A full migration from the old database is undone by restoring the "before-import" backup (Settings & Backup → Restore).', 409)
     backup = create_backup('before-undo-import')
     with tx() as c:
         locked = {r['period'] for r in rows(c, 'SELECT period FROM period_locks')}
@@ -411,6 +419,9 @@ def undo(bid: int):
             for r in rows(c, f'SELECT DISTINCT substr(date,1,7) p FROM {t} WHERE batch_id=?', (bid,)):
                 if r['p'] in locked:
                     bad(f'This import has entries in the closed month {r["p"]}. Unlock it first.', 409)
+        affected = {r['product_id'] for r in rows(c, '''SELECT l.product_id FROM purchase_lines l JOIN purchases p ON p.id=l.purchase_id WHERE p.batch_id=?
+            UNION SELECT product_id FROM productions WHERE batch_id=? UNION SELECT i.product_id FROM production_inputs i JOIN productions p ON p.id=i.production_id WHERE p.batch_id=?
+            UNION SELECT product_id FROM stock_adjustments WHERE batch_id=? UNION SELECT id FROM products WHERE batch_id=?''', (bid,) * 5)}
         removed = {}
         for t in ('payments', 'sales', 'purchases', 'expenses', 'stock_adjustments', 'productions', 'investor_entries', 'partner_entries', 'payroll', 'assets', 'journals', 'transfers'):
             cols = {r['name'] for r in rows(c, f'PRAGMA table_info({t})')}
@@ -431,6 +442,8 @@ def undo(bid: int):
                 else:
                     c.execute(f'DELETE FROM {t} WHERE id=?', (r['id'],))
                     removed[t] = removed.get(t, 0) + 1
+        from .api_masters import assert_not_negative
+        assert_not_negative(c, [p for p in affected if one(c, 'SELECT id FROM products WHERE id=?', (p,))], 'Undoing this import')
         c.execute("UPDATE import_batches SET status='undone', undone_at=? WHERE id=?", (datetime.now().isoformat(timespec='seconds'), bid))
         audit(c, 'undo-import', b['import_type'], bid, b['filename'], removed)
     return {'ok': True, 'removed': removed, 'kept_in_use': kept, 'backup': backup.name}

@@ -225,7 +225,7 @@ def write_invoice_pdf(path: Path, settings: dict, inv: dict) -> None:
     story += [t, Spacer(1, 10)]
     if not is_return and inv.get('paid') is not None:
         story.append(Paragraph(f"Paid against this invoice: <b>{_fmt(inv.get('paid'), 'money')}</b> &nbsp;&nbsp; Balance due on this invoice: <b>{_fmt(inv.get('due'), 'money')}</b>", small))
-    story.append(Paragraph(f"Customer's total balance after this invoice: <b>{_fmt(inv.get('customer_balance'), 'money')}</b>", small))
+    story.append(Paragraph(f"Customer's total balance as on {_d(inv['date'])}: <b>{_fmt(inv.get('customer_balance_on_date'), 'money')}</b>", small))
     if inv.get('notes'):
         story += [Spacer(1, 6), Paragraph('Notes: ' + _esc(inv['notes']), small)]
     story += [Spacer(1, 30), Table([['_______________________', '_______________________'], ['Prepared by', 'Received by']], colWidths=[90 * mm, 90 * mm])]

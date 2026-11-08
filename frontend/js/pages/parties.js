@@ -136,5 +136,11 @@ async function renderLedger(el, id, cfg) {
 export function openSource(r) {
   const map = { sale: 'sales', purchase: 'purchases', payment: 'cash', expense: 'expenses', production: 'production', journal: 'ledger' };
   const page = map[r.source];
-  if (page) location.hash = `#/${page}?open=${r.source_id}`;
+  if (page) { location.hash = `#/${page}?open=${r.source_id}`; return; }
+  const other = {
+    customer_opening: `#/customers?id=${r.source_id}`, supplier_opening: `#/suppliers?id=${r.source_id}`, customer: `#/customers?id=${r.source_id}`, supplier: `#/suppliers?id=${r.source_id}`,
+    account_opening: '#/ledger?tab=coa', payroll: '#/payroll', salary_payment: '#/payroll?tab=payments', investor: '#/investors', partner: '#/partners',
+    asset: '#/assets', transfer: '#/cash?tab=transfers',
+  }[r.source];
+  if (other) location.hash = other;
 }

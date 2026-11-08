@@ -1,6 +1,7 @@
 """Dashboard, financial reports, journal vouchers, month closing, audit log."""
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 from fastapi import APIRouter
@@ -97,6 +98,8 @@ def profit_loss(start: str = '', end: str = ''):
 
 @router.get('/reports/profit-loss/monthly')
 def profit_loss_monthly(year: int):
+    if not 1990 <= year <= 2100:
+        bad('Choose a valid year.')
     out = []
     with ro() as c:
         for m in range(1, 13):
@@ -144,7 +147,7 @@ def receivables(as_of: str = ''):
     a = _d(as_of, 'Date')
     with ro() as c:
         bal = books.customer_balances(c, a)
-        status = books.invoice_status(c)
+        status = books.invoice_status(c, None, a)
         out = []
         today = date.fromisoformat(a) if a else date.today()
         for cu in rows(c, 'SELECT * FROM customers ORDER BY name'):
@@ -158,7 +161,7 @@ def receivables(as_of: str = ''):
                     days = (today - date.fromisoformat(s['date'])).days
                     key = '0-30' if days <= 30 else '31-60' if days <= 60 else '61-90' if days <= 90 else '90+'
                     aging[key] = r2(aging[key] + due)
-            last = one(c, "SELECT MAX(date) d FROM payments WHERE customer_id=? AND direction='in'", (cu['id'],))
+            last = one(c, "SELECT MAX(date) d FROM payments WHERE customer_id=? AND direction='in' AND date<=?", (cu['id'], a or '9999-12-31'))
             out.append({'id': cu['id'], 'name': cu['name'], 'phone': cu['phone'], 'balance': b, **aging, 'last_payment': (last or {}).get('d') or ''})
     return {'rows': sorted(out, key=lambda r: -r['balance']), 'total': r2(sum(r['balance'] for r in out))}
 
@@ -173,7 +176,7 @@ def payables(as_of: str = ''):
             b = bal.get(su['id'], 0)
             if abs(b) < 0.005:
                 continue
-            last = one(c, "SELECT MAX(date) d FROM payments WHERE supplier_id=? AND direction='out'", (su['id'],))
+            last = one(c, "SELECT MAX(date) d FROM payments WHERE supplier_id=? AND direction='out' AND date<=?", (su['id'], a or '9999-12-31'))
             out.append({'id': su['id'], 'name': su['name'], 'phone': su['phone'], 'balance': b, 'last_payment': (last or {}).get('d') or ''})
     return {'rows': sorted(out, key=lambda r: -r['balance']), 'total': r2(sum(r['balance'] for r in out))}
 
@@ -380,7 +383,8 @@ def period_lock(x: LockIn):
             bad(f'{p} is already closed.', 409)
         if not books.trial_balance(c, None, p + '-31')['balanced']:
             bad('The books are not balanced; fix this before closing the month.')
-        c.execute("INSERT INTO period_locks(period,locked_at) VALUES(?,datetime('now','localtime'))", (p,))
+        rates = books.rates_for(c, p + '-01')
+        c.execute("INSERT INTO period_locks(period,locked_at,rates_json) VALUES(?,datetime('now','localtime'),?)", (p, json.dumps(rates)))
         audit(c, 'lock', 'period', None, p)
     return {'ok': True}
 

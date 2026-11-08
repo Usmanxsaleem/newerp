@@ -173,6 +173,8 @@ def parse_sales_report(rows, filename):
             break
     if header_idx is None:
         return None
+    if any(k in mapping for k in ('paid', 'account', 'gst_rate')):
+        return None  # this is the simple sales template, not the monthly report layout
     year = _detect_year(rows[:header_idx + 1])
     invoices, warnings = [], []
     current = None
@@ -382,8 +384,10 @@ def parse_template(rows, kind: str):
                 gcat, gunit = guess_category(name)
                 cat = norm(cell(row, mapping, 'category'))
                 cat = {'raw': 'raw', 'rawmaterial': 'raw', 'material': 'raw', 'preform': 'preform', 'preforms': 'preform', 'bottle': 'bottle', 'bottles': 'bottle', 'finished': 'bottle'}.get(cat, gcat)
+                if (num(cell(row, mapping, 'opening_qty')) or 0) < 0:
+                    warnings.append(f'Row {n} ({name}): negative opening quantity set to 0.')
                 records.append({'row': n, 'name': name, 'category': cat, 'unit': text(cell(row, mapping, 'unit')) or gunit,
-                                'weight_grams': num(cell(row, mapping, 'weight_grams')) or 0, 'opening_qty': num(cell(row, mapping, 'opening_qty')) or 0,
+                                'weight_grams': num(cell(row, mapping, 'weight_grams')) or 0, 'opening_qty': max(0.0, num(cell(row, mapping, 'opening_qty')) or 0),
                                 'valuation_rate': num(cell(row, mapping, 'rate')) or 0, 'sale_rate': num(cell(row, mapping, 'unit_price')) or 0,
                                 'reorder_level': num(cell(row, mapping, 'reorder_level')) or 0, 'opening_date': parse_any_date(cell(row, mapping, 'opening_date'))})
             else:
@@ -425,6 +429,9 @@ def parse_template(rows, kind: str):
                 warnings.append(f'Row {n}: date, {party_key} or product missing — skipped.')
                 continue
             base = qty or kg
+            if (qty is not None and qty < 0) or (kg is not None and kg < 0) or (rate is not None and rate < 0) or (amount is not None and amount < 0):
+                warnings.append(f'Row {n}: negative quantity / rate / amount — skipped (enter returns separately).')
+                continue
             if not base or (not rate and not amount):
                 warnings.append(f'Row {n}: quantity and rate/amount are required — skipped.')
                 continue

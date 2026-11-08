@@ -200,7 +200,7 @@ def _product_payload(x: ProductIn):
         bad('Item name is required.')
     if x.category not in ('raw', 'preform', 'bottle'):
         bad('Category must be Raw Material, Preform or Bottle.')
-    for label, v in (('Weight', x.weight_grams), ('Valuation rate', x.valuation_rate), ('Sale rate', x.sale_rate), ('Reorder level', x.reorder_level)):
+    for label, v in (('Weight', x.weight_grams), ('Valuation rate', x.valuation_rate), ('Sale rate', x.sale_rate), ('Reorder level', x.reorder_level), ('Opening stock', x.opening_qty)):
         if v < 0:
             bad(f'{label} cannot be negative.')
     od = iso_date(x.opening_date, 'Opening stock date', required=False) or '2000-01-01'
@@ -255,7 +255,7 @@ def product_update(pid: int, x: ProductIn):
             require_open(c, od)
         c.execute('UPDATE products SET name=?,category=?,unit=?,weight_grams=?,valuation_rate=?,sale_rate=?,reorder_level=?,opening_qty=?,opening_date=?,notes=?,active=? WHERE id=?',
                   (name, x.category, text(x.unit) or 'pcs', x.weight_grams, x.valuation_rate, x.sale_rate, x.reorder_level, x.opening_qty, od, x.notes or '', int(x.active), pid))
-        if x.opening_qty != old['opening_qty']:
+        if x.opening_qty != old['opening_qty'] or (od != old['opening_date'] and old['opening_qty']):
             _assert_not_negative(c, [pid])
         audit(c, 'update', 'product', pid, name, {'before': old, 'after': x.model_dump()})
     return {'ok': True}
@@ -451,6 +451,8 @@ def account_create(x: AccountIn):
     od = iso_date(x.opening_date, 'Opening date', required=False) or '2000-01-01'
     with tx() as c:
         code = text(x.code) or _next_code(c, x.type, x.kind)
+        if code in ('1100', '2000'):
+            bad('This code is reserved for customer / supplier balances.')
         if one(c, 'SELECT id FROM accounts WHERE code=?', (code,)):
             bad(f'Account code {code} is already used.', 409)
         if x.opening_balance:
@@ -475,6 +477,8 @@ def account_update(aid: int, x: AccountIn):
             bad('Choose a valid account type.')
         if kind and typ != 'asset':
             bad('Cash and bank accounts must be asset accounts.')
+        if old['code'] in ('1100', '2000') and r2(x.opening_balance):
+            bad('Receivables / payables opening balances are entered on each customer or supplier, so their ledgers stay correct.')
         if r2(old['opening_balance']) != r2(x.opening_balance) or old['opening_date'] != od:
             require_open(c, old['opening_date'])
             require_open(c, od)

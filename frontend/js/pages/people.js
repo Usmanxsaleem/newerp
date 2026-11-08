@@ -225,13 +225,22 @@ export async function renderPayroll(el, params) {
   el.innerHTML = '<div class="tabs" data-tabs></div><div class="panel" data-body></div>';
   const draw = async () => {
     const body = $('[data-body]', el);
+    if (tab === 'payments') {
+      body.innerHTML = '<div class="row" style="margin-bottom:10px"><div class="hint" style="margin:0;flex:1">Use this when a salary that was left unpaid is paid later. It reduces “salaries payable” and the cash/bank on the day it is actually paid.</div><button class="btn primary" data-pay>+ Pay unpaid salary</button></div><div data-t></div>';
+      const rows = await get('/api/salary-payments');
+      const t = table($('[data-t]', body), { rows, exportTitle: 'Salary payments', empty: 'No later salary payments.', columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'employee', label: 'Employee' }, { key: 'amount', label: 'Amount', type: 'money', total: true }, { key: 'account', label: 'Paid from' }, { key: 'notes', label: 'Notes' }],
+        actions: () => actBtns(['edit', 'Edit'], ['del', 'Delete', 'del']) });
+      t.onAct((a, r) => { if (a === 'edit') salaryPaymentForm(r, draw); if (a === 'del') confirmDelete(`salary payment of Rs ${money(r.amount)} to ${r.employee}`, `/api/salary-payments/${r.id}`, draw); });
+      $('[data-pay]', body).onclick = () => salaryPaymentForm(null, draw);
+      return;
+    }
     if (tab === 'employees') {
       body.innerHTML = '<div class="row end" style="margin-bottom:10px"><button class="btn primary" data-emp>+ Add employee</button></div><div data-t></div>';
       const rows = await get('/api/employees');
       const t = table($('[data-t]', body), { rows, exportTitle: 'Employees', columns: [{ key: 'name', label: 'Name', render: r => `<b>${esc(r.name)}</b>${r.active ? '' : ' <span class="badge">inactive</span>'}` }, { key: 'role', label: 'Role' }, { key: 'phone', label: 'Phone' },
         { key: 'monthly_salary', label: 'Monthly salary', type: 'money', total: true }, { key: 'join_date', label: 'Joined', type: 'date' }, { key: 'earned', label: 'Total earned', type: 'money' }, { key: 'paid', label: 'Total paid', type: 'money' }, { key: 'outstanding', label: 'Unpaid', type: 'money', total: true }],
-        actions: () => actBtns(['edit', 'Edit'], ['del', 'Delete', 'del']) });
-      t.onAct((a, r) => { if (a === 'edit') employeeForm(r, draw); if (a === 'del') confirmDelete(`employee "${r.name}"`, `/api/employees/${r.id}`, draw); });
+        actions: r => actBtns(r.outstanding > 0.005 ? ['pay', '💵 Pay'] : null, ['edit', 'Edit'], ['del', 'Delete', 'del']) });
+      t.onAct((a, r) => { if (a === 'pay') salaryPaymentForm({ employee_id: r.id, amount: r.outstanding }, draw); if (a === 'edit') employeeForm(r, draw); if (a === 'del') confirmDelete(`employee "${r.name}"`, `/api/employees/${r.id}`, draw); });
       $('[data-emp]', body).onclick = () => employeeForm(null, draw);
       return;
     }
@@ -249,7 +258,7 @@ export async function renderPayroll(el, params) {
     $('[data-all]', body).onclick = () => load(true);
     await load(false);
   };
-  tabs($('[data-tabs]', el), [['salaries', '💵 Salaries'], ['employees', '👷 Employees']], tab, t => { tab = t; draw(); });
+  tabs($('[data-tabs]', el), [['salaries', '💵 Salaries'], ['employees', '👷 Employees'], ['payments', '💳 Salary payments (paid later)']], tab, t => { tab = t; draw(); });
   $('[data-add]').onclick = () => payrollForm(null, draw);
   $('[data-gen]').onclick = async () => {
     const L = await lookups();
@@ -260,6 +269,16 @@ export async function renderPayroll(el, params) {
       onSubmit: async d => { d.account_id = +d.account_id; const r = await post('/api/payroll/generate', d); toast(`${r.created} salary entries created`); await draw(); } });
   };
   await draw();
+}
+
+async function salaryPaymentForm(row, after) {
+  const L = await lookups();
+  formModal({ title: row?.id ? 'Edit salary payment' : 'Pay unpaid salary',
+    fields: [{ name: 'employee_id', label: 'Employee', type: 'combo', required: true, col: 6, options: opts(L.employees, { keep: row?.employee_id }) },
+      { name: 'date', label: 'Date paid', type: 'date', required: true, col: 6 }, { name: 'amount', label: 'Amount', type: 'money', required: true, col: 6 },
+      { name: 'account_id', label: 'Paid from', type: 'select', col: 6, options: accSelect(L, row?.account_id) }, { name: 'notes', label: 'Notes', col: 12 }],
+    values: { date: today(), ...(row || {}) },
+    onSubmit: async d => { d.employee_id = +d.employee_id; d.account_id = +d.account_id; row?.id ? await put(`/api/salary-payments/${row.id}`, d) : await post('/api/salary-payments', d); toast('Salary payment saved'); after && await after(); } });
 }
 
 async function employeeForm(row, after) {

@@ -7,6 +7,7 @@ Cost of goods sold = opening stock + opening stock introduced + purchases
 """
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -34,17 +35,31 @@ def stock_qty(c, as_of: str | None = None, product_id: int | None = None) -> dic
     return {r['product_id']: r6(r['q']) for r in rows(c, sql, args)}
 
 
+def rates_for(c, as_of: str | None) -> dict[int, float]:
+    """Valuation rate per item for a date. Closed months keep the rates they were closed with,
+    so later rate changes never alter figures already reported."""
+    rates = {r['id']: float(r['valuation_rate'] or 0) for r in rows(c, 'SELECT id, valuation_rate FROM products')}
+    if as_of:
+        lock = one(c, "SELECT rates_json FROM period_locks WHERE period>=? AND rates_json<>'' ORDER BY period LIMIT 1", (as_of[:7],))
+        if lock:
+            snap = {int(k): float(v) for k, v in json.loads(lock['rates_json']).items()}
+            rates.update(snap)
+    return rates
+
+
 def stock_valuation(c, as_of: str | None = None, include_inactive: bool = False):
     qty = stock_qty(c, as_of)
+    rates = rates_for(c, as_of)
     prods = rows(c, 'SELECT * FROM products' + ('' if include_inactive else ' WHERE active=1 OR id IN (SELECT DISTINCT product_id FROM stock_moves)') + ' ORDER BY category, name')
     items = []
     totals = defaultdict(float)
     for p in prods:
         q = qty.get(p['id'], 0.0)
-        value = r2(q * float(p['valuation_rate'] or 0))
+        rate = rates.get(p['id'], 0.0)
+        value = r2(q * rate)
         kg = r6(q * float(p['weight_grams'] or 0) / 1000) if p['unit'] != 'kg' else q
         items.append({'id': p['id'], 'name': p['name'], 'category': p['category'], 'unit': p['unit'], 'qty': q,
-                      'kg': kg, 'rate': float(p['valuation_rate'] or 0), 'value': value,
+                      'kg': kg, 'rate': rate, 'value': value,
                       'reorder_level': p['reorder_level'], 'low': bool(p['reorder_level'] and q <= p['reorder_level']),
                       'active': p['active']})
         totals[p['category']] += value
@@ -60,7 +75,7 @@ def stock_value(c, as_of: str | None) -> float:
 
 
 def opening_stock_introduced(c, start: str | None, end: str | None) -> float:
-    sql = 'SELECT COALESCE(SUM(opening_qty*valuation_rate),0) FROM products WHERE opening_qty<>0'
+    sql = 'SELECT id, opening_qty, opening_date FROM products WHERE opening_qty<>0'
     args: list = []
     if start:
         sql += ' AND opening_date>=?'
@@ -68,7 +83,14 @@ def opening_stock_introduced(c, start: str | None, end: str | None) -> float:
     if end:
         sql += ' AND opening_date<=?'
         args.append(end)
-    return r2(scalar(c, sql, args))
+    total = 0.0
+    cache: dict[str, dict] = {}
+    for p in rows(c, sql, args):
+        key = p['opening_date'][:7]
+        if key not in cache:
+            cache[key] = rates_for(c, p['opening_date'])
+        total += p['opening_qty'] * cache[key].get(p['id'], 0.0)
+    return r2(total)
 
 
 # ---------------------------------------------------------------- general ledger
@@ -322,23 +344,24 @@ def _ledger_rows(entries, start, end, extra, credit_positive=False):
             'total_debit': r2(sum(float(e['debit'] or 0) for e in out)), 'total_credit': r2(sum(float(e['credit'] or 0) for e in out))}
 
 
-def invoice_status(c, customer_id: int | None = None) -> dict[int, dict]:
+def invoice_status(c, customer_id: int | None = None, as_of: str | None = None) -> dict[int, dict]:
     """Allocate each customer's receipts/returns to invoices oldest-first (FIFO)."""
+    d = as_of or '9999-12-31'
     out = {}
     custs = [customer_id] if customer_id else [r['id'] for r in rows(c, 'SELECT id FROM customers')]
     for cid in custs:
-        cu = one(c, 'SELECT opening_balance FROM customers WHERE id=?', (cid,))
+        cu = one(c, 'SELECT opening_balance, opening_date FROM customers WHERE id=?', (cid,))
         if not cu:
             continue
-        credit = r2(scalar(c, "SELECT COALESCE(SUM(CASE direction WHEN 'in' THEN amount ELSE -amount END),0) FROM payments WHERE party_type='customer' AND customer_id=?", (cid,)))
-        credit += r2(scalar(c, "SELECT COALESCE(SUM(total),0) FROM sales WHERE customer_id=? AND kind='return'", (cid,)))
-        ob = float(cu['opening_balance'] or 0)
+        credit = r2(scalar(c, "SELECT COALESCE(SUM(CASE direction WHEN 'in' THEN amount ELSE -amount END),0) FROM payments WHERE party_type='customer' AND customer_id=? AND date<=?", (cid, d)))
+        credit += r2(scalar(c, "SELECT COALESCE(SUM(total),0) FROM sales WHERE customer_id=? AND kind='return' AND date<=?", (cid, d)))
+        ob = float(cu['opening_balance'] or 0) if cu['opening_date'] <= d else 0.0
         if ob < 0:
             credit += -ob
         elif ob > 0:
             used = min(credit, ob)
             credit -= used
-        for s in rows(c, "SELECT id, total FROM sales WHERE customer_id=? AND kind='sale' ORDER BY date, id", (cid,)):
+        for s in rows(c, "SELECT id, total FROM sales WHERE customer_id=? AND kind='sale' AND date<=? ORDER BY date, id", (cid, d)):
             paid = min(max(credit, 0), s['total'])
             credit -= paid
             due = r2(s['total'] - paid)

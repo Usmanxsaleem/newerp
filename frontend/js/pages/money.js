@@ -183,7 +183,7 @@ export async function paymentForm({ row = null, direction = 'in', customer = nul
     const same = row && row.party_type === st.party_type && (row.customer_id === id || row.supplier_id === id);
     if (same) bal += st.party_type === 'customer' ? (row.direction === 'in' ? row.amount : -row.amount) : (row.direction === 'out' ? row.amount : -row.amount);
     const effect = st.party_type === 'customer' ? (st.direction === 'in' ? -amt : amt) : (st.direction === 'out' ? -amt : amt);
-    box.innerHTML = `<div class="okbox" style="margin:0">Balance ${same ? 'before this entry' : 'now'}: <b>Rs ${money(bal)}</b>${amt ? `<br>After this entry: <b>Rs ${money(bal + effect)}</b>` : ''}</div>`;
+    box.innerHTML = `<div class="okbox" style="margin:0">Balance ${same ? 'before this entry' : 'now'}: <b>Rs ${money(Math.abs(bal))}${bal < -0.005 ? ' advance' : ''}</b>${amt ? `<br>After this entry: <b>Rs ${money(Math.abs(bal + effect))}${bal + effect < -0.005 ? ' advance' : ''}</b>` : ''}</div>`;
   };
   const setDir = v => { st.direction = v; $$('[data-dir] button', m.el).forEach(b => b.classList.toggle('on', b.dataset.v === v)); showBal(); };
   const setPt = v => {

@@ -42,6 +42,7 @@ class SaleIn(BaseModel):
     charges: list[ChargeIn] = []
     paid_now: PaidNowIn | None = None
     notes: str = ''
+    dispatch: bool = False
 
 
 def _sale_values(c, x: SaleIn):
@@ -116,6 +117,7 @@ def _sale_dict(c, sid):
     if s['kind'] == 'sale':
         s.update(books.invoice_status(c, s['customer_id']).get(sid, {}))
     s['customer_balance'] = books.customer_balances(c).get(s['customer_id'], 0)
+    s['customer_balance_on_date'] = books.customer_balances(c, s['date']).get(s['customer_id'], 0)
     return s
 
 
@@ -182,6 +184,8 @@ def sale_create(x: SaleIn):
         sid = c.execute('INSERT INTO sales(date,invoice_no,customer_id,kind,sale_type,gst_rate,subtotal,gst_amount,total,notes) VALUES(?,?,?,?,?,?,?,?,?,?)',
                         (d, inv, cust['id'], x.kind, x.sale_type, gst_rate, subtotal, gst, total, x.notes or '')).lastrowid
         _write_sale(c, sid, x, d, cust, lines, charges, paid)
+        if x.dispatch and x.kind == 'sale':
+            _dispatch(c, sid, d, [{'product_id': l['product_id'], 'qty': _dispatch_qty(c, l)} for l in lines])
         audit(c, 'create', 'sale' if x.kind == 'sale' else 'sales-return', sid, f'{inv} {cust["name"]} {total:,.2f}', x.model_dump())
         return _sale_dict(c, sid)
 
@@ -203,6 +207,43 @@ def sale_update(sid: int, x: SaleIn):
         _write_sale(c, sid, x, d, cust, lines, charges, paid)
         audit(c, 'update', 'sale', sid, f'{inv} {cust["name"]} {before["total"]:,.2f} → {total:,.2f}', {'before': before, 'after': x.model_dump()})
         return _sale_dict(c, sid)
+
+
+def _dispatch_qty(c, line) -> float:
+    unit = scalar(c, 'SELECT unit FROM products WHERE id=?', (line['product_id'],), 'pcs')
+    if unit == 'kg' or not line['pieces']:
+        return line['kg'] or line['pieces']
+    return line['pieces']
+
+
+def _dispatch(c, sid, d, items):
+    s = one(c, 'SELECT * FROM sales WHERE id=?', (sid,))
+    require_open(c, d)
+    for it in items:
+        q = r6(it['qty'])
+        if q > 0:
+            c.execute('INSERT INTO stock_adjustments(date,product_id,direction,qty,reason,reference,customer_id,notes) VALUES(?,?,?,?,?,?,?,?)',
+                      (d, it['product_id'], 'out', q, 'Dispatch to customer', s['invoice_no'], s['customer_id'], ''))
+    assert_not_negative(c, [it['product_id'] for it in items], 'This dispatch')
+    audit(c, 'create', 'stock-out', sid, f"Dispatch for {s['invoice_no']}", items)
+
+
+class DispatchIn(BaseModel):
+    date: str
+    items: list[dict]
+
+
+@router.post('/sales/{sid}/dispatch')
+def sale_dispatch(sid: int, x: DispatchIn):
+    """Take an invoice's goods out of stock (all lines in one save)."""
+    d = iso_date(x.date)
+    with tx() as c:
+        exists(c, 'sales', sid)
+        items = [{'product_id': int(i['product_id']), 'qty': float(i.get('qty') or 0)} for i in x.items]
+        if any(i['qty'] < 0 for i in items):
+            bad('Quantities cannot be negative.')
+        _dispatch(c, sid, d, items)
+    return {'ok': True}
 
 
 @router.delete('/sales/{sid}')

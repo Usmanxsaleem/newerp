@@ -145,7 +145,7 @@ def commit_legacy(c, bid: int, data: dict) -> dict:
             c.execute('INSERT INTO sale_lines(sale_id,product_id,pieces,kg,rate,rate_per,amount) VALUES(?,?,?,?,?,?,?)',
                       (sid, pmap[it['product_id']], abs(r6(it['qty'])), abs(r6(it.get('kg') or 0)), r6(it['rate']), 'pcs', abs(r2(it['amount']))))
         for a in adj_by_sale.get(s['id'], []):
-            if 'previous balance' in str(a['description']).lower():
+            if not r2(a['amount']):
                 continue
             c.execute('INSERT INTO sale_charges(sale_id,description,amount) VALUES(?,?,?)', (sid, a['description'], r2(a['amount'])))
         ip = r2(s.get('initial_paid') or 0)
@@ -172,6 +172,8 @@ def commit_legacy(c, bid: int, data: dict) -> dict:
                          r2(p['total'] - gst), gst, r2(p['total']), notes, bid)).lastrowid
         pur_map[p['id']] = pid
         for it in items_by_pur.get(p['id'], []):
+            if r6(it['qty']) <= 0:
+                continue
             c.execute('INSERT INTO purchase_lines(purchase_id,product_id,qty,rate,amount) VALUES(?,?,?,?,?)', (pid, pmap[it['product_id']], r6(it['qty']), r6(it['rate']), r2(it['amount'])))
         ip = r2(p.get('initial_paid') or 0)
         if ip > 0:
@@ -187,6 +189,8 @@ def commit_legacy(c, bid: int, data: dict) -> dict:
         sa.setdefault(a['cash_txn_id'], []).append(a)
     n_cash = 0
     for t in d['cash_txns']:
+        if r2(t['amount']) <= 0:
+            continue
         acc = money(t['account_id'])
         if ca.get(t['id']):
             by_c = {}
@@ -210,6 +214,8 @@ def commit_legacy(c, bid: int, data: dict) -> dict:
 
     n_exp = 0
     for e in d['expenses']:
+        if r2(e['amount']) <= 0:
+            continue
         name = text(e['category']) or 'Miscellaneous'
         cat = one(c, 'SELECT id FROM expense_categories WHERE name=?', (name,))
         if not cat:
@@ -226,15 +232,21 @@ def commit_legacy(c, bid: int, data: dict) -> dict:
     n_prod = 0
     prod_cat = {r['id']: r['category'] for r in rows(c, 'SELECT id, category FROM products')}
     for p in d['productions']:
+        if r6(p['finished_qty']) <= 0:
+            continue
         out = pmap.get(p['finished_product_id'])
         typ = 'preform' if prod_cat.get(out) == 'preform' else 'bottle'
         pid = c.execute('INSERT INTO productions(date,production_type,product_id,qty,waste_qty,machine_id,notes,batch_id) VALUES(?,?,?,?,?,?,?,?)',
                         (p['date'], typ, out, r6(p['finished_qty']), r6(p.get('waste_qty') or 0), mmap.get(p.get('machine_id')), p.get('notes') or '', bid)).lastrowid
         for i in inputs.get(p['id'], []):
+            if r6(i['qty']) <= 0:
+                continue
             c.execute('INSERT INTO production_inputs(production_id,product_id,qty) VALUES(?,?,?)', (pid, pmap[i['product_id']], r6(i['qty'])))
         n_prod += 1
     for a in d['stock_adjustments']:
-        q = float(a['qty'])
+        q = float(a['qty'] or 0)
+        if abs(q) < 1e-9:
+            continue
         c.execute('INSERT INTO stock_adjustments(date,product_id,direction,qty,reason,notes,batch_id) VALUES(?,?,?,?,?,?,?)',
                   (a['date'], pmap[a['product_id']], 'in' if q > 0 else 'out', abs(r6(q)), a.get('reason') or '', a.get('notes') or '', bid))
 
@@ -265,8 +277,11 @@ def commit_legacy(c, bid: int, data: dict) -> dict:
     for p in d['payroll']:
         ex = one(c, 'SELECT id FROM employees WHERE name=?', (text(p['employee_name']),))
         eid = ex['id'] if ex else c.execute('INSERT INTO employees(name,role,monthly_salary) VALUES(?,?,?)', (text(p['employee_name']), p.get('role') or '', p.get('base_salary') or 0)).lastrowid
-        net = r2(p['base_salary'] + p.get('allowances', 0) - p.get('deductions', 0))
+        net = r2(p['base_salary'] + (p.get('allowances') or 0) - (p.get('deductions') or 0))
+        if net < 0:
+            continue
+        paid = max(0.0, min(net, r2(p.get('paid') or 0)))
         c.execute('INSERT INTO payroll(date,period,employee_id,basic,allowances,deductions,net,paid,account_id,notes) VALUES(?,?,?,?,?,?,?,?,?,?)',
-                  (p['date'], p['date'][:7], eid, p['base_salary'], p.get('allowances', 0), p.get('deductions', 0), net, min(net, r2(p.get('paid') or 0)), cash if p.get('paid') else None, p.get('notes') or ''))
+                  (p['date'], p['date'][:7], eid, p['base_salary'], p.get('allowances') or 0, p.get('deductions') or 0, net, paid, cash if paid else None, p.get('notes') or ''))
     return {'customers': len(cmap), 'suppliers': len(smap), 'items': len(pmap), 'sales': n_sales, 'purchases': n_pur,
             'cash_entries': n_cash, 'expenses': n_exp, 'productions': n_prod, 'note': 'To undo this, restore the "before-import" backup.'}

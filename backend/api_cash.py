@@ -44,7 +44,7 @@ def _payment_values(c, x: PaymentIn):
         if not sup:
             bad('Choose the supplier.')
     else:
-        cat = one(c, "SELECT * FROM accounts WHERE id=? AND kind=''", (x.category_account_id or 0,))
+        cat = one(c, "SELECT * FROM accounts WHERE id=? AND kind='' AND code NOT IN ('1100','2000')", (x.category_account_id or 0,))
         if not cat:
             bad('Choose the account / head for this entry (e.g. Other Income, a loan, an expense head).')
     return d, amount, cust, sup, cat

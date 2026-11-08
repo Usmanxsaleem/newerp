@@ -93,11 +93,10 @@ async function dispatchForm(s) {
   $$('[data-stock]', m.el).forEach(td => { const p = stock.find(x => x.id === +td.dataset.stock); td.textContent = p ? `${qty(p.stock)} ${p.unit}` : ''; });
   $('[data-ok]', m.el).onclick = async () => {
     const d = $('[name=date]', m.el).value;
+    const items = s.lines.map((l, i) => ({ product_id: l.product_id, qty: parseNum($(`[data-q="${i}"]`, m.el).value) || 0 }));
+    if (items.some(x => Number.isNaN(x.qty) || x.qty < 0)) return toast('Enter valid quantities', true);
     try {
-      for (const [i, l] of s.lines.entries()) {
-        const q = parseNum($(`[data-q="${i}"]`, m.el).value);
-        if (q > 0) await post('/api/stock-adjustments', { date: d, product_id: l.product_id, direction: 'out', qty: q, reason: 'Dispatch to customer', reference: s.invoice_no, customer_id: s.customer_id });
-      }
+      await post(`/api/sales/${s.id}/dispatch`, { date: d, items });
       toast('Stock updated');
       m.close();
     } catch (e) { toast(e.message, true); }
@@ -133,7 +132,7 @@ export async function saleForm({ id = null, kind = 'sale', party = null, after }
         <div style="flex:1;min-width:300px">
           <label class="f">Notes<textarea class="i" name="notes" rows="2">${esc(s?.notes || '')}</textarea></label>
           ${isRet ? '<div class="hint" style="margin-top:8px">A return reduces the customer balance. To put goods back in stock, record a Stock In from the Stocks page.</div>'
-            : `<label class="check" style="margin-top:10px"><input type="checkbox" name="dispatch"> Also take these items out of stock now (dispatch)</label><div class="muted small">Leave unticked if you will record the dispatch later from Stocks.</div>`}
+            : id ? '' : `<label class="check" style="margin-top:10px"><input type="checkbox" name="dispatch"> Also take these items out of stock now (dispatch)</label><div class="muted small">Leave unticked if you will record the dispatch later from Stocks.</div>`}
         </div>
         <div class="totals-box">
           <div class="tr"><span>Subtotal</span><b data-sub>0.00</b></div>
@@ -273,6 +272,7 @@ export async function saleForm({ id = null, kind = 'sale', party = null, after }
       date: $('[name=date]', m.el).value, invoice_no: $('[name=invoice_no]', m.el).value.trim(), customer_id: +$('[name=customer_id]', m.el).value || 0,
       kind, sale_type: st.sale_type, gst_rate: st.sale_type === 'registered' ? st.gst_rate : 0, lines: ls, charges: cs,
       notes: $('[name=notes]', m.el).value, paid_now: { amount: parseNum($('[name=paid_amount]', m.el).value) || 0, account_id: +$('[name=paid_account]', m.el).value },
+      dispatch: !id && !!$('[name=dispatch]', m.el)?.checked,
     };
     if (!body.customer_id) return toast('Choose a customer', true);
     if (ls.some(l => !l.product_id)) return toast('Choose a product on every line (or remove the empty line)', true);
@@ -280,13 +280,6 @@ export async function saleForm({ id = null, kind = 'sale', party = null, after }
     $$('.modal-foot .btn', m.el).forEach(b => b.disabled = true);
     try {
       const r = id ? await put(`/api/sales/${id}`, body) : await post('/api/sales', body);
-      const disp = $('[name=dispatch]', m.el);
-      if (disp && disp.checked) {
-        for (const l of r.lines) {
-          await post('/api/stock-adjustments', { date: r.date, product_id: l.product_id, direction: 'out', qty: l.rate_per === 'kg' && !l.pieces ? l.kg : l.pieces, reason: 'Dispatch to customer', reference: r.invoice_no, customer_id: r.customer_id })
-            .catch(e => toast(`Invoice saved, but stock out failed: ${e.message}`, true));
-        }
-      }
       toast(`${isRet ? 'Return' : 'Invoice'} ${r.invoice_no} saved — customer balance is now Rs ${money(r.customer_balance)}`);
       invalidate();
       m.close();

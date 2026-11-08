@@ -389,6 +389,11 @@ CREATE TABLE IF NOT EXISTS payroll(
   account_id INTEGER REFERENCES accounts(id), notes TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS salary_payments(
+  id INTEGER PRIMARY KEY, date TEXT NOT NULL, employee_id INTEGER NOT NULL REFERENCES employees(id),
+  amount REAL NOT NULL CHECK(amount > 0), account_id INTEGER NOT NULL REFERENCES accounts(id), notes TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS assets(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, asset_type TEXT NOT NULL DEFAULT '',
   purchase_date TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0 CHECK(cost >= 0),
@@ -482,6 +487,9 @@ CREATE VIEW gl_signed AS
   UNION ALL SELECT p.date, acc.salaries, p.net, 'payroll', p.id, 'PAY-'||p.id, 'Salary '||p.period||': '||em.name FROM payroll p JOIN employees em ON em.id=p.employee_id, acc WHERE p.net<>0
   UNION ALL SELECT p.date, p.account_id, -p.paid, 'payroll', p.id, 'PAY-'||p.id, 'Salary paid '||p.period||': '||em.name FROM payroll p JOIN employees em ON em.id=p.employee_id WHERE p.paid<>0
   UNION ALL SELECT p.date, acc.salaries_payable, -(p.net-p.paid), 'payroll', p.id, 'PAY-'||p.id, 'Salary payable '||p.period||': '||em.name FROM payroll p JOIN employees em ON em.id=p.employee_id, acc WHERE abs(p.net-p.paid)>0.0001
+  -- later salary payments (clear salaries payable)
+  UNION ALL SELECT sp.date, acc.salaries_payable, sp.amount, 'salary_payment', sp.id, 'SAL-'||sp.id, 'Salary paid: '||em.name FROM salary_payments sp JOIN employees em ON em.id=sp.employee_id, acc
+  UNION ALL SELECT sp.date, sp.account_id, -sp.amount, 'salary_payment', sp.id, 'SAL-'||sp.id, 'Salary paid: '||em.name FROM salary_payments sp JOIN employees em ON em.id=sp.employee_id
   -- investors
   UNION ALL SELECT i.date, CASE WHEN i.kind='share' THEN acc.investor_share ELSE i.account_id END,
        CASE WHEN i.kind IN ('share','investment') THEN i.amount ELSE -i.amount END, 'investor', i.id, 'INV-'||i.id, iv.name||': '||i.kind
@@ -573,6 +581,11 @@ def init_db() -> None:
                 c.execute('INSERT OR IGNORE INTO expense_categories(name,account_id) VALUES(?,?)', (name, acc_id))
         for k, v in DEFAULT_SETTINGS.items():
             c.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', (k, v))
+        _add_column(c, 'period_locks', 'rates_json', "TEXT NOT NULL DEFAULT ''")
+        _add_column(c, 'investor_entries', 'batch_id', 'INTEGER')
+        _add_column(c, 'partner_entries', 'batch_id', 'INTEGER')
+        _add_column(c, 'payroll', 'batch_id', 'INTEGER')
+        _add_column(c, 'assets', 'batch_id', 'INTEGER')
         for stmt in _split_sql(VIEWS):
             c.execute(stmt)
         c.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
@@ -583,6 +596,12 @@ def init_db() -> None:
         raise
     finally:
         c.close()
+
+
+def _add_column(c, table: str, col: str, spec: str) -> None:
+    """Additive migration: never drops or rewrites existing data."""
+    if col not in {r[1] for r in c.execute(f'PRAGMA table_info({table})')}:
+        c.execute(f'ALTER TABLE {table} ADD COLUMN {col} {spec}')
 
 
 def _split_sql(script: str):

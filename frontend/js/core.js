@@ -76,10 +76,17 @@ export function modal({ title, body = '', size = '', foot = null, onClose }) {
   back.innerHTML = `<div class="modal ${size}"><div class="modal-head"><h3>${esc(title)}</h3><button class="icon-btn" data-x title="Close (Esc)">✕</button></div>
     <div class="modal-body">${body}</div>${foot === false ? '' : `<div class="modal-foot">${foot ?? '<button class="btn" data-x>Close</button>'}</div>`}</div>`;
   document.body.appendChild(back);
-  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
-  const onKey = e => { if (e.key === 'Escape' && document.body.lastElementChild === back) close(); };
+  let dirty = false, closed = false;
+  back.addEventListener('input', () => { dirty = true; });
+  const close = () => { if (closed) return; closed = true; back.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
+  // Closing by Esc / ✕ / Cancel asks first if something was typed, so a half-filled invoice is not lost by accident.
+  const userClose = async () => {
+    if (dirty && !await confirmBox('Close without saving? What you typed in this form will be lost.', { ok: 'Close without saving', danger: true, title: 'Unsaved changes' })) return;
+    close();
+  };
+  const onKey = e => { if (e.key === 'Escape' && document.body.lastElementChild === back) { e.stopPropagation(); userClose(); } };
   document.addEventListener('keydown', onKey);
-  $$('[data-x]', back).forEach(b => b.onclick = close);
+  $$('[data-x]', back).forEach(b => b.onclick = userClose);
   const first = back.querySelector('.modal-body input:not([type=hidden]):not([readonly]), .modal-body select');
   if (first) setTimeout(() => first.focus(), 30);
   return { el: back, body: $('.modal-body', back), foot: $('.modal-foot', back), close };
@@ -164,7 +171,6 @@ document.addEventListener('input', e => {
 export function formModal({ title, fields, values = {}, submit = 'Save', size = '', onSubmit, intro = '', extraFoot = '', onClose }) {
   const m = modal({ title, size, onClose, body: `${intro}<form>${formHTML(fields, values)}</form>`,
     foot: `${extraFoot}<span class="spacer"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-save>${esc(submit)}</button>` });
-  $$('[data-x]', m.el).forEach(b => b.onclick = m.close);
   initCombos(m.el);
   const form = $('form', m.el);
   const save = async () => {

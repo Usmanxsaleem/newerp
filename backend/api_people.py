@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+import re
 from datetime import date
 
 from fastapi import APIRouter
@@ -15,6 +16,8 @@ router = APIRouter(prefix='/api')
 
 
 def month_range(period: str):
+    if not re.fullmatch(r'\d{4}-\d{2}', str(period or '')):
+        bad('Choose a month (YYYY-MM).')
     try:
         y, m = int(period[:4]), int(period[5:7])
         last = calendar.monthrange(y, m)[1]
@@ -320,6 +323,8 @@ def _partner_entry_values(c, x: PartnerEntryIn):
     if r2(x.amount) <= 0:
         bad('Amount must be more than zero.')
     acc = None
+    if x.kind == 'drawing' and not x.account_id:
+        bad('Choose the cash / bank account the drawing was paid from.')
     if x.kind in ('investment', 'drawing') and x.account_id:
         money_account(c, x.account_id)
         acc = x.account_id
@@ -427,9 +432,10 @@ def employees_list():
         data = rows(c, 'SELECT * FROM employees ORDER BY name')
         for e in data:
             t = one(c, 'SELECT COALESCE(SUM(net),0) earned, COALESCE(SUM(paid),0) paid, MAX(period) last_period FROM payroll WHERE employee_id=?', (e['id'],))
+            later = scalar(c, 'SELECT COALESCE(SUM(amount),0) FROM salary_payments WHERE employee_id=?', (e['id'],))
             e['earned'] = r2(t['earned'])
-            e['paid'] = r2(t['paid'])
-            e['outstanding'] = r2(t['earned'] - t['paid'])
+            e['paid'] = r2(t['paid'] + later)
+            e['outstanding'] = r2(e['earned'] - e['paid'])
             e['last_period'] = t['last_period'] or ''
     return data
 
@@ -467,7 +473,7 @@ def employee_update(eid: int, x: EmployeeIn):
 def employee_delete(eid: int):
     with tx() as c:
         old = exists(c, 'employees', eid)
-        if scalar(c, 'SELECT COUNT(*) FROM payroll WHERE employee_id=?', (eid,)):
+        if scalar(c, 'SELECT (SELECT COUNT(*) FROM payroll WHERE employee_id=?)+(SELECT COUNT(*) FROM salary_payments WHERE employee_id=?)', (eid, eid)):
             bad('This employee has salary records. Mark them Inactive instead.', 409)
         c.execute('DELETE FROM employees WHERE id=?', (eid,))
         audit(c, 'delete', 'employee', eid, old['name'])
@@ -488,7 +494,8 @@ class PayrollIn(BaseModel):
 
 def _payroll_values(c, x: PayrollIn):
     d = iso_date(x.date)
-    if len(text(x.period)) != 7:
+    month_range(text(x.period))
+    if not re.fullmatch(r'\d{4}-\d{2}', text(x.period)):
         bad('Choose the salary month.')
     if not one(c, 'SELECT id FROM employees WHERE id=?', (x.employee_id,)):
         bad('Choose an employee.')
@@ -541,6 +548,10 @@ def payroll_update(pid: int, x: PayrollIn):
         require_open(c, old['date'])
         d, net = _payroll_values(c, x)
         require_open(c, d)
+        for emp in {old['employee_id'], x.employee_id}:
+            unpaid = scalar(c, 'SELECT COALESCE(SUM(net-paid),0) FROM payroll WHERE employee_id=? AND id<>?', (emp, pid)) + (net - r2(x.paid) if emp == x.employee_id else 0)
+            if unpaid + 0.005 < scalar(c, 'SELECT COALESCE(SUM(amount),0) FROM salary_payments WHERE employee_id=?', (emp,)):
+                bad('Later salary payments already cover this amount. Delete or reduce those payments first (Payroll → Salary payments).')
         c.execute('UPDATE payroll SET date=?,period=?,employee_id=?,basic=?,allowances=?,deductions=?,net=?,paid=?,account_id=?,notes=? WHERE id=?',
                   (d, text(x.period), x.employee_id, r2(x.basic), r2(x.allowances), r2(x.deductions), net, r2(x.paid), x.account_id if r2(x.paid) else None, x.notes, pid))
         audit(c, 'update', 'payroll', pid, f"{old['net']:,.2f} → {net:,.2f}", {'before': old, 'after': x.model_dump()})
@@ -553,6 +564,8 @@ def payroll_delete(pid: int):
         old = exists(c, 'payroll', pid)
         require_open(c, old['date'])
         c.execute('DELETE FROM payroll WHERE id=?', (pid,))
+        if scalar(c, 'SELECT COALESCE(SUM(net-paid),0) FROM payroll WHERE employee_id=?', (old['employee_id'],)) + 0.005 < scalar(c, 'SELECT COALESCE(SUM(amount),0) FROM salary_payments WHERE employee_id=?', (old['employee_id'],)):
+            bad('Later salary payments were made against this salary. Delete those payments first (Payroll → Salary payments).')
         audit(c, 'delete', 'payroll', pid, f"{old['period']} {old['net']:,.2f}", old)
     return {'ok': True}
 
@@ -583,6 +596,67 @@ def payroll_generate(x: PayrollRunIn):
             made += 1
         audit(c, 'create', 'payroll-run', None, f'{x.period}: {made} salaries')
     return {'created': made}
+
+
+# ---------------------------------------------------------------- salary paid later
+class SalaryPaymentIn(BaseModel):
+    date: str
+    employee_id: int
+    amount: float
+    account_id: int
+    notes: str = ''
+
+
+def _salary_payment_values(c, x: SalaryPaymentIn, own_id=None):
+    d = iso_date(x.date)
+    if not one(c, 'SELECT id FROM employees WHERE id=?', (x.employee_id,)):
+        bad('Choose an employee.')
+    if r2(x.amount) <= 0:
+        bad('Amount must be more than zero.')
+    money_account(c, x.account_id)
+    unpaid = r2(scalar(c, 'SELECT COALESCE(SUM(net-paid),0) FROM payroll WHERE employee_id=?', (x.employee_id,))
+                - scalar(c, 'SELECT COALESCE(SUM(amount),0) FROM salary_payments WHERE employee_id=? AND id<>?', (x.employee_id, own_id or 0)))
+    if r2(x.amount) > unpaid + 0.005:
+        bad(f'Only Rs {unpaid:,.2f} salary is unpaid for this employee. For an advance, enter it as a deduction in next month\'s salary.')
+    return d
+
+
+@router.get('/salary-payments')
+def salary_payments_list():
+    with ro() as c:
+        return rows(c, 'SELECT sp.*, e.name employee, a.name account FROM salary_payments sp JOIN employees e ON e.id=sp.employee_id JOIN accounts a ON a.id=sp.account_id ORDER BY sp.date DESC, sp.id DESC')
+
+
+@router.post('/salary-payments')
+def salary_payment_create(x: SalaryPaymentIn):
+    with tx() as c:
+        d = _salary_payment_values(c, x)
+        require_open(c, d)
+        sid = c.execute('INSERT INTO salary_payments(date,employee_id,amount,account_id,notes) VALUES(?,?,?,?,?)', (d, x.employee_id, r2(x.amount), x.account_id, x.notes)).lastrowid
+        audit(c, 'create', 'salary-payment', sid, f'{r2(x.amount):,.2f}', x.model_dump())
+    return {'id': sid}
+
+
+@router.put('/salary-payments/{sid}')
+def salary_payment_update(sid: int, x: SalaryPaymentIn):
+    with tx() as c:
+        old = exists(c, 'salary_payments', sid)
+        require_open(c, old['date'])
+        d = _salary_payment_values(c, x, sid)
+        require_open(c, d)
+        c.execute('UPDATE salary_payments SET date=?,employee_id=?,amount=?,account_id=?,notes=? WHERE id=?', (d, x.employee_id, r2(x.amount), x.account_id, x.notes, sid))
+        audit(c, 'update', 'salary-payment', sid, '', {'before': old, 'after': x.model_dump()})
+    return {'ok': True}
+
+
+@router.delete('/salary-payments/{sid}')
+def salary_payment_delete(sid: int):
+    with tx() as c:
+        old = exists(c, 'salary_payments', sid)
+        require_open(c, old['date'])
+        c.execute('DELETE FROM salary_payments WHERE id=?', (sid,))
+        audit(c, 'delete', 'salary-payment', sid, f"{old['amount']:,.2f}", old)
+    return {'ok': True}
 
 
 # ---------------------------------------------------------------- factory assets

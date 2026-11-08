@@ -371,9 +371,8 @@ def recipe_defaults():
 @router.get('/recipes/suggest')
 def recipe_suggest(month: str, product_id: int | None = None):
     """Fill overhead totals and production quantity from a month's real expenses and production."""
-    if len(month) != 7:
-        bad('Choose a month (YYYY-MM).')
-    start, end = month + '-01', month + '-31'
+    from .api_people import month_range
+    start, end = month_range(month)
     with ro() as c:
         exp = {r['name'].lower(): r2(r['amount']) for r in rows(c, 'SELECT ec.name, SUM(e.amount) amount FROM expenses e JOIN expense_categories ec ON ec.id=e.category_id WHERE e.date BETWEEN ? AND ? GROUP BY ec.id', (start, end))}
         prod_qty = 0.0
