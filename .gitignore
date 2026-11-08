@@ -1,5 +1,15 @@
 .venv/
+.buildenv/
 __pycache__/
 *.pyc
 data/*.db
-data/backup_*.db
+data/*.db-wal
+data/*.db-shm
+data/backups/
+data/exports/
+data/logs/
+build/
+dist/
+NewERP_Client/
+*.log
+.DS_Store
