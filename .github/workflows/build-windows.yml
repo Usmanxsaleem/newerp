@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -44,3 +46,10 @@ jobs:
             dist/NewERP-Setup-*.exe
             dist/NewERP-Portable.zip
           if-no-files-found: error
+      - name: Publish release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/NewERP-Setup-*.exe
+            dist/NewERP-Portable.zip
