@@ -13,3 +13,4 @@ dist/
 NewERP_Client/
 *.log
 .DS_Store
+dist_client/
