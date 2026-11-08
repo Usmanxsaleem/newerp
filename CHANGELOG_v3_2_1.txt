@@ -1,9 +1,0 @@
-Plastic Bottle ERP v3.2.1 - Installer diagnostics
-
-- Installer now logs all output to install-log.txt.
-- Installer always pauses at completion/failure to keep the output visible.
-- Added INSTALL_AND_KEEP_WINDOW_OPEN.bat to keep a command shell open if the installer exits.
-- Added INSTALL_TROUBLESHOOTING.txt.
-- Existing ERP application and database were preserved from v3.2.
-
-Note: this package remains a Python-based review build; Python 3.12 x64 and internet are required for first-time setup.

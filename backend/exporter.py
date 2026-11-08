@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .db import DESKTOP, EXPORT_DIR
+from .db import DESKTOP, EXPORT_DIR  # noqa: F401  (EXPORT_DIR re-exported)
 
 
 def safe_name(title: str, ext: str) -> str:

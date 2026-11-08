@@ -283,8 +283,9 @@ def daily_stock(c, start: str, end: str):
         'bottles_produced': r6(sum(r['produced'] for r in out if r['category'] == 'bottle')),
         'bottles_sold': r6(sum(r['sold_pieces'] for r in out if r['category'] == 'bottle')),
         'bottles_dispatched': r6(sum(r['stock_out'] for r in out if r['category'] == 'bottle')),
-        'raw_used': r6(sum(r['used_in_production'] for r in out if r['category'] == 'raw')),
-        'raw_purchased': r6(sum(r['purchased'] for r in out if r['category'] == 'raw')),
+        'raw_used_kg': r6(sum(r['used_in_production'] for r in out if r['category'] == 'raw' and r['unit'] == 'kg')),
+        'raw_used_pcs': r6(sum(r['used_in_production'] for r in out if r['category'] == 'raw' and r['unit'] != 'kg')),
+        'raw_purchased_kg': r6(sum(r['purchased'] for r in out if r['category'] == 'raw' and r['unit'] == 'kg')),
     }
     return {'start': start, 'end': end, 'rows': out, 'productions': prods_in_range, 'productions_label': last_label,
             'raw_material_used': list(raw_used.values()), 'summary': summary}

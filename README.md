@@ -1,48 +1,83 @@
-# Plastic Bottle Manufacturing ERP — Client Review Build 3.2.1
+# NewERP v4 — Plastic Bottle Manufacturing ERP
 
-This is a local, browser-based ERP review build prepared against the client's requirements and supplied August 2026 sales report. It is not yet a compiled one-click Windows desktop installer. For this review build, the computer needs Python 3.12 x64 and internet access for first-time package installation.
+Desktop ERP for a preform / bottle factory: sales, purchases, customers & suppliers ledgers, preform and bottle
+production, stocks, inventory valuation, recipe costing, cash & bank, expenses, payroll, partners, investors,
+full double-entry accounts, Excel/PDF exports and historical data import.
 
-## Start on Windows
+The client installs **one Windows installer** (`NewERP-Setup-x.y.z.exe`). No Python, no browser setup, no internet.
 
-1. Extract the entire ZIP to a normal writable folder (not inside a ZIP preview).
-2. Install Python 3.12 x64 from https://www.python.org/downloads/release/python-31210/ if it is not installed. Enable the Python Launcher.
-3. Double-click `INSTALL_AND_KEEP_WINDOW_OPEN.bat` (or `install_windows.bat`) and wait for it to complete successfully. The installer saves diagnostic output to `install-log.txt`.
-4. Double-click `start_windows.bat`. Keep the console window open while using the ERP.
-5. Open `http://127.0.0.1:8000` in Chrome or Edge.
-6. Use **Backup Database** before imports or major corrections.
+## How it is built
 
-The database is SQLite in `data/erp.db` while running from source. The supplied database is freshly initialized for this package. It contains the 18 customer names and 29 product descriptions extracted from the client's August sales workbook, with zero opening stock, no historical invoices, no sales/purchase transactions, no suppliers, and no recipes. Supplier names and recipe ingredient ratios were not present in the sales report and are not invented. Add/import the real supplier master and setup recipe quantities from the client's records.
+| Part | What |
+|---|---|
+| `backend/` | FastAPI + SQLite. One file per area (`api_trade.py` sales/purchases, `api_cash.py`, `api_production.py`, `api_people.py`, `api_reports.py`, `api_import.py`, …). |
+| `backend/db.py` | Database location, schema, **SQL views** and backups. |
+| `backend/books.py` | Balances, ledgers, trial balance, P&L, balance sheet, stock valuation. |
+| `frontend/` | Plain HTML/CSS/JS (ES modules, no build step, works offline). `js/core.js` = shared UI toolkit, `js/pages/*.js` = screens. |
+| `launcher.py` | Desktop entry point: starts the server on a free local port and opens it in a native window (pywebview / Edge WebView2). |
+| `packaging/` | PyInstaller spec, Inno Setup installer script, icons. |
+| `.github/workflows/build-windows.yml` | Builds, tests and packages the Windows installer on GitHub Actions. |
+| `legacy/` | The previous v3 code, kept only for reference and for the v3 → v4 data migration test. |
 
-## Historical data import inside the app
+### Design decisions that protect the data
 
-1. Open **Data Import** in the left sidebar.
-2. Choose the import type. For the supplied August report select **Auto-detect client sales report**.
-3. Select the Excel file (`.xlsx`, `.xls`) or supported CSV. Text-based PDF sales reports are supported for preview/cross-check or sales import; scanned/image-only PDFs are not supported.
-4. Click **Preview selected file**. Review warnings, invoice dates, invoice totals, previous balances, and paid amounts. The list is paginated for large (multi-year) files.
-5. Correct missing dates and confirm payment amounts where the source status is unclear. Don't guess missing data; ask the client to confirm it.
-6. Before committing, back up the database. Click **Confirm and import** only after checking the preview.
-7. Use **Import history** to review the batch result. Exact files and invoice numbers are duplicate-protected.
+* **One transaction per save.** Every API write runs inside `with tx():` — an invoice, its lines, its "paid now"
+  receipt and the audit record are saved together or not at all.
+* **Durable storage.** SQLite in WAL mode with `synchronous=FULL`: a saved entry survives the window being closed or a power cut.
+* **Ledgers can never drift.** The general ledger (`gl` view) and stock ledger (`stock_moves` view) are *computed*
+  from the source documents. Editing or deleting an invoice automatically corrects customer balance, A/R, GL,
+  P&L and stock — so every entry can be edited or deleted (except in a closed month).
+* **Self-checks** on the dashboard: books balanced, customer balances = A/R, supplier balances = A/P, no negative stock.
+* **Backups**: automatic on start (at most every 12 h) and on close, before every import / undo / restore; manual
+  "Back up now"; one-click restore (current data is backed up first). Desktop backups go to `Documents\NewERP Backups`.
+* **Audit log** of every create / update / delete with old values.
+* **Month closing** locks a month against changes (can be unlocked).
 
-**August 2026 source report note:** the Excel and PDF each parse to 29 invoice groups, 57 extracted source line/adjustment rows, and PKR 5,298,463.07 in reported totals. After grouping, 55 billable item lines are imported; the source row `CAPS` has neither quantity nor amount and is skipped with a warning. One invoice date is blank and two payment statuses are unclear in the source. The importer blocks commit while the missing date is unresolved and flags unclear paid amounts. Use Excel as the primary source; use the PDF for cross-check. Do not import both copies of the same invoices.
+### Accounting method
+Periodic inventory: stock quantities come from the stock ledger and are valued at the **rate the client enters**
+per item (Inventory & Valuation — exactly what the client asked for). Cost of goods sold = opening stock + purchases
+− closing stock. Sales invoices do **not** move stock (client rule) — dispatch is a manual Stock OUT
+(the invoice form offers an optional "also take out of stock now" tick).
 
-Sales imports and normal sales invoice posting **do not deduct stock**. Stock dispatch must be entered manually via **Stocks**. Historical purchase imports increase stock; only import purchases from actual supplier records. Historical opening balances and payment inference are shown in the preview/summary; review before applying to official books.
+### Data locations
+| Mode | Database | Backups | Excel/PDF exports |
+|---|---|---|---|
+| Desktop app (Windows) | `%LOCALAPPDATA%\NewERP\newerp.db` | `Documents\NewERP Backups` | `Documents\NewERP Exports` |
+| Running from source | `data/newerp.db` | `data/backups` | `data/exports` |
 
-## Sidebar modules
+`ERP_DATA_DIR`, `ERP_DB_PATH`, `ERP_BACKUP_DIR`, `ERP_EXPORT_DIR` override these.
 
-Dashboard, Customers, Suppliers, Stocks, Data Import, Generate Invoice, Sales, Purchases, Production, Recipe Costing, Inventory & Valuation, Expenses, Cash & Bank, Payroll, Investors, Partners, Factory Assets, Machines, and Reports & Closing.
+## Developing
 
-- **Customers / Suppliers:** lists, current balances, ledgers with dates, editing and CSV export. Receipt/payment entries allocate to outstanding items and update A/R or A/P.
-- **Stocks:** Raw materials, Preforms, Bottles; item creation; current quantities and valuation; manual stock-in/out and safe adjustments.
-- **Sales / Purchases:** decimal quantities and rates; unregistered transactions default to zero GST. Sales do not issue stock; purchases increase stock and supplier payable.
-- **Production:** separate preform and bottle workflows; input stock consumption and output-stock creation; daily production register; daily stock report CSV/PDF.
-- **Recipe Costing:** recipe inputs and labour/molding; electricity, packaging, petty expense, line losses, other factory expenses and rent overheads divided by production quantity, with extra custom costs.
-- **Expenses / Cash & Bank / Payroll / Investors / Partners / Factory Assets / Machines:** include editable registers where safe, configurable expense categories, receipt/payment allocation, investor share less service charge, partner dated investments/drawings/profit share, and asset valuation.
-- **Reports & Closing:** period filters (last 7 days, month, year, custom range, all dates), trial balance, P&L, balance sheet, A/R, A/P, ledgers, production, production costs, expense, inventory valuation, cash flow, CSV exports (open in Excel) and monthly/yearly close checks.
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m uvicorn backend.app:app --reload --port 8000   # open http://127.0.0.1:8000
+.venv/bin/python -m pytest -q tests                                # end-to-end tests
+```
 
-## Important safety notes
+Run as the desktop app: `.venv/bin/pip install -r requirements-desktop.txt && .venv/bin/python launcher.py`
 
-- Use a copy/backup first. Keep the provided clean database untouched until you have a backup.
-- Editing/deleting is restricted when a posted transaction has later stock movements, receipts, payments, returns, or a closed period. Reverse linked transactions first or post a correcting adjustment; this protects the ledger.
-- Imported product categories are derived from descriptions in the sales report and should be checked by the client. No source stock quantity, current valuation, supplier master, production recipe ratio, or purchase history was supplied in the August sales report.
-- The supplied August sales file is included only as reference data and test material; it is **not automatically imported** into the fresh client database.
-- This is a client review build. The automated test suite and API integration checks passed in the model environment, but a separate clean Windows installation, real client three-year migration, and accountant sign-off still must be completed before production use.
+## Building the Windows installer
+
+**Option A — GitHub Actions (no Windows PC needed):** push this folder to a private GitHub repo, open
+*Actions → Build Windows installer → Run workflow*. Download the artifact `NewERP-Windows`: it contains
+`NewERP-Setup-4.0.0.exe` (send this to the client) and `NewERP-Portable.zip`.
+Pushing a tag such as `v4.0.1` also builds automatically.
+
+**Option B — on any Windows 10/11 PC with Python 3.12 x64:**
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -r requirements-desktop.txt
+.venv\Scripts\python -m PyInstaller --noconfirm --clean packaging\NewERP.spec
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\NewERP.iss
+```
+The installer is written to `dist\NewERP-Setup-4.0.0.exe`.
+
+### Updating the client later
+Bump the version (`backend/api_system.py` `VERSION`, `packaging/NewERP.iss`, `packaging/version_info.txt`),
+build, send the new installer. Installing over the old version keeps all data (the database is outside the
+program folder). Schema changes must be additive (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN`) in `db.init_db()`.
+
+### Moving data from the old v3 build
+Data Import → type *Old ERP database* → choose the old `erp.db`
+(`%LOCALAPPDATA%\PlasticBottleERP\data\erp.db` or the `data` folder of the old package). Only into an empty database.

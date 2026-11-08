@@ -47,21 +47,46 @@ def _resolve_data_dir() -> Path:
 
 DATA_DIR = _resolve_data_dir()
 DB_PATH = Path(os.environ.get('ERP_DB_PATH') or (DATA_DIR / 'newerp.db')).resolve()
-BACKUP_DIR = DB_PATH.parent / 'backups'
 LOG_DIR = DB_PATH.parent / 'logs'
 
 
-def _exports_dir() -> Path:
-    if os.environ.get('ERP_EXPORT_DIR'):
-        return Path(os.environ['ERP_EXPORT_DIR'])
-    if DESKTOP:
-        docs = Path.home() / 'Documents'
-        if docs.exists():
-            return docs / f'{APP_NAME} Exports'
-    return DB_PATH.parent / 'exports'
+def documents_dir() -> Path | None:
+    """The user's real Documents folder (also when Windows redirects it to OneDrive)."""
+    if sys.platform.startswith('win'):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            from uuid import UUID
+
+            class GUID(ctypes.Structure):
+                _fields_ = [('Data1', wintypes.DWORD), ('Data2', wintypes.WORD), ('Data3', wintypes.WORD), ('Data4', ctypes.c_ubyte * 8)]
+            u = UUID('{FDD39AD0-238F-46AF-ADB4-6C85480369C7}')  # FOLDERID_Documents
+            g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+            ptr = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(ptr)) == 0:
+                path = Path(ptr.value)
+                ctypes.windll.ole32.CoTaskMemFree(ptr)
+                return path
+        except Exception:
+            pass
+    docs = Path.home() / 'Documents'
+    return docs if docs.exists() else None
 
 
-EXPORT_DIR = _exports_dir()
+def _visible_dir(env: str, name: str, fallback: Path) -> Path:
+    if os.environ.get(env):
+        return Path(os.environ[env])
+    if DESKTOP and not os.environ.get('ERP_DATA_DIR'):
+        docs = documents_dir()
+        if docs:
+            return docs / f'{APP_NAME} {name}'
+    return fallback
+
+
+# In the desktop app backups and exports live in Documents so the client can find and copy them.
+BACKUP_DIR = _visible_dir('ERP_BACKUP_DIR', 'Backups', DB_PATH.parent / 'backups')
+EXPORT_DIR = _visible_dir('ERP_EXPORT_DIR', 'Exports', DB_PATH.parent / 'exports')
+
 for _d in (DB_PATH.parent, BACKUP_DIR, LOG_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 

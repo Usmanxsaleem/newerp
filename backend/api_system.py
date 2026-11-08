@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, File, UploadFile
@@ -15,6 +16,16 @@ from .db import BACKUP_DIR, DB_PATH, EXPORT_DIR, ro, rows, tx
 
 router = APIRouter(prefix='/api')
 VERSION = '4.0.0'
+
+
+LAST_HEARTBEAT = {'t': time.time()}
+
+
+@router.post('/heartbeat')
+def heartbeat():
+    """The open page pings this; the desktop launcher (browser fallback mode) stops when pings stop."""
+    LAST_HEARTBEAT['t'] = time.time()
+    return {'ok': True}
 
 
 @router.get('/health')

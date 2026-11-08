@@ -30,6 +30,19 @@ def template(kind: str, fmt: str = 'xlsx'):
                     headers={'Content-Disposition': f'attachment; filename="newerp_{kind}_template.xlsx"'})
 
 
+@router.post('/templates/{kind}/file')
+def template_file(kind: str):
+    """Save a template into the exports folder (and open it in Excel in the desktop app)."""
+    from . import exporter
+    if kind not in importers.TEMPLATES:
+        bad('Unknown template.', 404)
+    path = exporter.EXPORT_DIR / f'NewERP_{kind}_template.xlsx'
+    exporter.EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(importers.template_xlsx(kind))
+    opened = exporter.open_file(path)
+    return {'filename': path.name, 'path': str(path), 'url': f'/api/exports/{path.name}', 'opened': opened}
+
+
 @router.post('/preview')
 async def preview(file: UploadFile = File(...), import_type: str = Form('auto')):
     filename = file.filename or 'upload'
