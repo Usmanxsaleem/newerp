@@ -39,6 +39,13 @@ per item (Inventory & Valuation — exactly what the client asked for). Cost of 
 − closing stock. Sales invoices do **not** move stock (client rule) — dispatch is a manual Stock OUT
 (the invoice form offers an optional "also take out of stock now" tick).
 
+### Client rules added in v4.1
+* **Recipe costing** is two fully manual sheets, `cost_type` = `injection` (preforms) or `blowing` (bottles).
+  Each row is item | expense | production | expense ÷ production, and the sheet total is the sum of the last column.
+  It is intentionally not linked to Expenses, Production or stock rates. Older recipes are converted once in `db._migrate_costing_sheets`.
+* **Print order:** any table whose first column is a date exports (Excel/PDF) oldest first, ties by entry id
+  (`core.js` `table()` → `chronological`). The screen keeps newest first. A column the user clicked to sort is respected.
+
 ### Data locations
 | Mode | Database | Backups | Excel/PDF exports |
 |---|---|---|---|
@@ -61,7 +68,7 @@ Run as the desktop app: `.venv/bin/pip install -r requirements-desktop.txt && .v
 
 **Option A — GitHub Actions (no Windows PC needed):** push this folder to a private GitHub repo, open
 *Actions → Build Windows installer → Run workflow*. Download the artifact `NewERP-Windows`: it contains
-`NewERP-Setup-4.0.0.exe` (send this to the client) and `NewERP-Portable.zip`.
+`NewERP-Setup-4.1.0.exe` (send this to the client) and `NewERP-Portable.zip`.
 Pushing a tag such as `v4.0.1` also builds automatically.
 
 **Option B — on any Windows 10/11 PC with Python 3.12 x64:**
@@ -71,7 +78,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m PyInstaller --noconfirm --clean packaging\NewERP.spec
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\NewERP.iss
 ```
-The installer is written to `dist\NewERP-Setup-4.0.0.exe`.
+The installer is written to `dist\NewERP-Setup-4.1.0.exe`.
 
 ### Updating the client later
 Bump the version (`backend/api_system.py` `VERSION`, `packaging/NewERP.iss`, `packaging/version_info.txt`),

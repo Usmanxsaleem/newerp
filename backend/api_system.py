@@ -15,7 +15,7 @@ from .common import audit, bad
 from .db import BACKUP_DIR, DB_PATH, EXPORT_DIR, ro, rows, tx
 
 router = APIRouter(prefix='/api')
-VERSION = '4.0.0'
+VERSION = '4.1.0'
 
 
 LAST_HEARTBEAT = {'t': time.time()}

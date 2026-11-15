@@ -338,8 +338,17 @@ export function table(container, { columns, rows, actions, onRow, search = true,
   container.innerHTML = `<div class="table-tools">${search ? '<input class="i search" placeholder="🔍 Search this list…" data-q>' : ''}<span class="muted small" data-count></span><span class="spacer"></span>${toolsExtra}
     ${exportTitle ? '<button class="btn sm" data-xlsx title="Open in Excel">⬇ Excel</button><button class="btn sm" data-pdf title="Save as PDF">⬇ PDF</button>' : ''}</div><div data-body></div>`;
   if (search) $('[data-q]', container).oninput = e => { st.q = e.target.value; draw(); };
+  // Printed / exported sheets always read from the 1st downwards (oldest first) when the list is dated,
+  // even though the screen shows the newest entry on top. A column the user clicked to sort is respected.
+  const chronoCol = columns[0] && (columns[0].type === 'date' || columns[0].chrono) ? columns[0] : null;
+  const chronological = list => list.map((r, i) => [r, i]).sort(([a, i], [b, j]) => {
+    const x = String(raw(a, chronoCol) ?? ''), y = String(raw(b, chronoCol) ?? '');
+    if (x !== y) return x < y ? -1 : 1;
+    if (typeof a.id === 'number' && typeof b.id === 'number' && a.id !== b.id) return a.id - b.id;
+    return i - j;
+  }).map(([r]) => r);
   const doExport = fmt => {
-    const data = filtered();
+    const data = !st.sort && chronoCol ? chronological(filtered()) : filtered();
     const cols = columns.filter(c => !c.noExport);
     const totals = {};
     cols.forEach(c => { if (c.total) totals[c.key] = data.reduce((s, r) => s + n(raw(r, c)), 0); });

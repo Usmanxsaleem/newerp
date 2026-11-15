@@ -248,7 +248,7 @@ export async function renderPayroll(el, params) {
     const load = async all => {
       const rows = await get(`/api/payroll?${qs({ period: all ? '' : $('[data-p]', body).value })}`);
       const t = table($('[data-t]', body), { rows, exportTitle: 'Payroll', exportSubtitle: all ? 'All months' : fmonth($('[data-p]', body).value), empty: 'No salary entries for this month. Use “Create salaries for a month”.',
-        columns: [{ key: 'period', label: 'Month', render: r => fmonth(r.period), exportValue: r => fmonth(r.period) }, { key: 'employee', label: 'Employee' }, { key: 'role', label: 'Role' },
+        columns: [{ key: 'period', label: 'Month', chrono: true, render: r => fmonth(r.period), exportValue: r => fmonth(r.period) }, { key: 'employee', label: 'Employee' }, { key: 'role', label: 'Role' },
           { key: 'basic', label: 'Basic', type: 'money', total: true }, { key: 'allowances', label: 'Allowances / overtime', type: 'money', total: true }, { key: 'deductions', label: 'Deductions / advance', type: 'money', total: true },
           { key: 'net', label: 'Net salary', type: 'money', total: true }, { key: 'paid', label: 'Paid', type: 'money', total: true }, { key: 'outstanding', label: 'Unpaid', type: 'money', total: true, render: r => r.outstanding ? `<b class="neg">${money(r.outstanding)}</b>` : '0.00' }, { key: 'account', label: 'Paid from' }],
         onRow: r => payrollForm(r, draw), actions: () => actBtns(['edit', 'Edit / pay'], ['del', 'Delete', 'del']) });

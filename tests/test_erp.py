@@ -150,18 +150,28 @@ def test_inventory_valuation_is_qty_times_entered_rate(client):
     checks_ok(client)
 
 
-def test_recipe_costing_divides_overheads_by_production(client):
-    items = setup_items(client)
-    r = ok(client.post('/api/recipes', json={'name': '1500ML', 'product_id': items['1500ML Bottle'], 'production_qty': 100000, 'selling_price': 25,
-                                             'materials': [{'product_id': items['28G Preform'], 'qty_per_unit': 1, 'rate': 12}, {'product_id': items['Cap 28mm'], 'qty_per_unit': 1, 'rate': 1.5}],
-                                             'overheads': [{'name': 'Electricity Cost', 'total_amount': 300000}, {'name': 'Packaging Cost', 'total_amount': 50000},
-                                                           {'name': 'Petty Expenses', 'total_amount': 10000}, {'name': 'Line Losses', 'total_amount': 20000},
-                                                           {'name': 'Other Factory Expenses', 'total_amount': 15000}, {'name': 'Rent', 'total_amount': 100000},
-                                                           {'name': 'Labour', 'total_amount': 200000}]}))
-    assert r['overheads'][0]['per_unit'] == 3.0 and r['overheads'][-1]['per_unit'] == 2.0
-    assert r['unit_cost'] == 13.5 + 6.95 and round(r['margin_per_unit'], 4) == round(25 - 20.45, 4)
-    ok(client.post(f"/api/recipes/{r['id']}/apply-rate"))
-    assert next(p for p in ok(client.get('/api/products')) if p['id'] == items['1500ML Bottle'])['valuation_rate'] == 20.45
+def test_costing_sheets_are_manual_and_separate(client):
+    """Client request v4.1: injection (preform) and blowing (bottle) sheets; item | expense | production | expense/production; total."""
+    items = [{'name': 'Electricity', 'expense': 300000, 'production': 100000}, {'name': 'Packaging', 'expense': 50000, 'production': 50000},
+             {'name': 'Rent', 'expense': 100000, 'production': 40000}, {'name': 'Labour', 'expense': 0, 'production': 0}]
+    inj = ok(client.post('/api/recipes', json={'name': '28G preform Nov', 'cost_type': 'injection', 'items': items}))
+    assert [i['per_unit'] for i in inj['items']] == [3.0, 1.0, 2.5, 0.0]
+    assert inj['total_per_unit'] == 6.5 and inj['total_expense'] == 450000
+    blow = ok(client.post('/api/recipes', json={'name': '1500ML Nov', 'cost_type': 'blowing', 'items': [{'name': 'Electricity', 'expense': 9000, 'production': 3000}]}))
+    assert blow['total_per_unit'] == 3.0
+    assert [r['name'] for r in ok(client.get('/api/recipes?cost_type=injection'))] == ['28G preform Nov']
+    assert [r['name'] for r in ok(client.get('/api/recipes?cost_type=blowing'))] == ['1500ML Nov']
+    # not linked to anything: expenses and production elsewhere do not change the sheet
+    cat = L(client)['expense_categories'][0]['id']
+    ok(client.post('/api/expenses', json={'date': '2026-11-02', 'category_id': cat, 'amount': 99999, 'account_id': cash(client)}))
+    assert ok(client.get(f"/api/recipes/{inj['id']}"))['total_per_unit'] == 6.5
+    # validation
+    assert client.post('/api/recipes', json={'name': 'x', 'cost_type': 'injection', 'items': [{'name': 'Rent', 'expense': 10, 'production': 0}]}).status_code == 400
+    assert client.post('/api/recipes', json={'name': 'x', 'cost_type': 'other', 'items': items}).status_code == 400
+    upd = ok(client.put(f"/api/recipes/{inj['id']}", json={'name': '28G preform Nov', 'cost_type': 'injection', 'items': items[:1]}))
+    assert upd['total_per_unit'] == 3.0
+    ok(client.delete(f"/api/recipes/{inj['id']}"))
+    assert ok(client.get('/api/recipes?cost_type=injection')) == []
 
 
 def test_expense_categories_and_pl_impact(client):

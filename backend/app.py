@@ -53,8 +53,12 @@ async def unexpected_error(request: Request, exc: Exception):
 @app.middleware('http')
 async def no_cache(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith('/api/') or request.url.path in ('/', '/index.html'):
+    path = request.url.path
+    if path.startswith('/api/') or path in ('/', '/index.html'):
         response.headers['Cache-Control'] = 'no-store'
+    elif path.startswith('/static/'):
+        # Local files: always re-check so an updated installer never shows old screens.
+        response.headers['Cache-Control'] = 'no-cache'
     return response
 
 

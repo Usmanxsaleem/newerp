@@ -1,23 +1,28 @@
-# NewERP — Quick Guide
+# NewERP Quick Guide
 
 ## Installing
-1. Double-click **NewERP-Setup-4.0.0.exe** → Next → Install. (No administrator password and no internet needed.)
-2. Open **NewERP** from the desktop icon. It opens in its own window — no browser, no black command window.
+1. Double-click **NewERP-Setup-4.1.0.exe** → Next → Install. (No administrator password and no internet needed.)
+2. Open **NewERP** from the desktop icon. It opens in its own window. No browser and no black command window.
 3. Only one copy runs at a time. Closing the window stops it safely and makes a backup.
 
 Your data is saved **the moment you click Save**. Closing the window or a power cut does not lose saved entries.
 Backups are kept in **Documents → NewERP Backups** (copy that folder to a USB/Google Drive once a week).
 
-## Your requested changes — where to find them
+## What's new in version 4.1
+* **Recipe Costing** now has two separate manual sheets: **Injection costing (Preforms)** and **Blowing costing (Bottles)**. Each row is item, expense, production and expense ÷ production, and the total is the cost per unit. You type every number yourself. The sheet does not take anything from Expenses or Production.
+* **Printing:** every Excel and PDF from a dated list (production register, stock in / out, sales, purchases, expenses, cash & bank, ledgers and so on) now starts from the 1st and goes down in date order. The screen still shows the newest entry on top, so today's work is easy to find.
+* To update, just run **NewERP-Setup-4.1.0.exe**. All your data stays as it is.
+
+## Your requested changes, and where to find them
 
 | You asked for | Where it is |
 |---|---|
-| **Recipe costing:** electricity, packaging, petty exp, line losses, other factory expenses, rent ÷ production = value; *Add item*; sum = final cost | **Recipe Costing → New recipe.** Part B lists the six heads: enter the total amount, it is divided by the production quantity automatically and shows the value per unit. **+ Add item** adds your own heads. The final cost per unit is summed at the bottom. *“Fill from this month's expenses”* fills the amounts from the Expenses you entered. *“Use as stock valuation rate”* copies the cost into Inventory. |
+| **Recipe costing:** separate sheets for injection (preform) and blowing (bottle); item, expense, production, expense ÷ production; total at the end; not linked to anything | **Recipe Costing.** Two tabs: **Injection costing (Preforms)** and **Blowing costing (Bottles)**. Click **+ New sheet**. For each item type the expense and the production yourself. The last column shows expense ÷ production, and the **Final cost per unit** at the bottom is the total of that column. **+ Add item** adds more rows. Nothing is filled in from other screens. Use **⧉ Copy** on a saved sheet to start next month's sheet quickly. |
 | **Sale:** do not reduce stock; add to customer balance, ledger and receivables | **Sales → New invoice.** The customer balance, ledger and receivables update instantly. Stock is **not** reduced. When goods leave the factory, use **Stocks → Stock OUT** (or tick *“Also take these items out of stock now”* on the invoice if you want). |
 | **Purchase:** add to stock; increase supplier balance, ledger, payables | **Purchases → New purchase.** Items are added to stock automatically; supplier balance, ledger and payables update. |
 | **Production:** daily; separate Preform and Bottle headings | **Production → 1. Preform production**: product, resin/crush used → total preforms made. **2. Bottle production**: product, preforms, handles (if used), caps (if used) → total bottles made. Materials go out of stock and the finished items come into stock automatically. |
 | **Daily stock report** (preforms made/used, bottles made/sold, raw material used in last production) in Excel or PDF | **Daily Stock Report.** Pick a day (or Previous / Next day) or a date range. Buttons **Excel** and **PDF**. |
-| **Inventory & valuation:** all stocks, quantity × amount we enter = value | **Inventory & Valuation.** Raw material, preforms, bottles with quantity × rate. Type a new rate directly in the table — the total updates. |
+| **Inventory & valuation:** all stocks, quantity × amount we enter = value | **Inventory & Valuation.** Raw material, preforms, bottles with quantity × rate. Type a new rate directly in the table and the total updates. |
 | **Expenses:** add more categories, show impact in reports | **Expenses → Categories → + Add category** (or **+ New category** inside the expense form). Every category appears as its own line in **Reports → Profit & Loss** and in **Expenses → Summary**. |
 | **Cash & Bank:** receipt → customer list → reduces their balance & receivables; payment → supplier list → reduces their balance & payables | **Cash & Bank → + Receipt** (choose Customer) or **− Payment** (choose Supplier). It shows the balance before and after. Add your bank accounts in the **Bank accounts** tab. |
 | **Investor sheet:** share × production − service charges | **Investors → open investor → Calculate monthly share.** It reads the month's preform production (kg) automatically: kg × share rate − service charges = investor's share. |
@@ -27,7 +32,7 @@ Backups are kept in **Documents → NewERP Backups** (copy that folder to a USB/
 | **Products → Stocks** with Raw material / Preform / Bottles and *Add item*; present quantity | **Stocks.** Three tabs, present quantity, **+ Add item**, ⬆ Stock IN / ⬇ Stock OUT, and a stock card (every movement) for each item. |
 | **Edit or delete after posting** | Every list has ✎ (edit) and 🗑 (delete). All balances, stock and reports recalculate automatically. Every change is recorded in **Settings & Backup → Activity log**. |
 | **Receivables/payables not updating on dashboard after changing balances** | Fixed. Dashboard, customer/supplier balances and the accounts all come from the same entries, and the dashboard shows self-checks that confirm they match. |
-| **Unregistered sale/purchase → GST zero** | Choose *Unregistered (no GST)* — GST is forced to 0. *Registered* uses your GST %. |
+| **Unregistered sale/purchase → GST zero** | Choose *Unregistered (no GST)* and GST is forced to 0. *Registered* uses your GST %. |
 | **Edit / in & out option in all heads** | Edit and delete everywhere; Stock IN / OUT on every stock item. |
 | **Upload past 3 years of Excel data** | **Data Import.** Your monthly sales report (like *aug sale.xlsx*) imports directly. Templates for items, customers, suppliers, purchases, receipts, payments and expenses. Every import shows a preview first, makes a backup, and can be **undone** with one click. |
 
@@ -40,7 +45,7 @@ Backups are kept in **Documents → NewERP Backups** (copy that folder to a USB/
 6. Start daily entries: Production, Sales, Purchases, Cash & Bank, Expenses.
 
 ## Good to know
-* **Dashboard** “Self-checks” should all be green. If one turns red, tell us — nothing is hidden.
+* **Dashboard** “Self-checks” should all be green. If one turns red, tell us. Nothing is hidden.
 * **Reports**: Profit & Loss, Balance Sheet, Trial Balance, Monthly P&L, Sales / Purchase summaries, Receivables (aging), Payables, Month closing.
 * **Month closing** (Reports → Month closing) locks a finished month so nobody changes it by mistake.
 * **Print invoice**: open the invoice → 🖨 Print / PDF.

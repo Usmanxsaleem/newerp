@@ -582,6 +582,8 @@ def init_db() -> None:
         for k, v in DEFAULT_SETTINGS.items():
             c.execute('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)', (k, v))
         _add_column(c, 'period_locks', 'rates_json', "TEXT NOT NULL DEFAULT ''")
+        _migrate_costing_sheets(c)
+        _add_column(c, 'recipes', 'cost_type', "TEXT NOT NULL DEFAULT 'injection'")
         _add_column(c, 'investor_entries', 'batch_id', 'INTEGER')
         _add_column(c, 'partner_entries', 'batch_id', 'INTEGER')
         _add_column(c, 'payroll', 'batch_id', 'INTEGER')
@@ -602,6 +604,25 @@ def _add_column(c, table: str, col: str, spec: str) -> None:
     """Additive migration: never drops or rewrites existing data."""
     if col not in {r[1] for r in c.execute(f'PRAGMA table_info({table})')}:
         c.execute(f'ALTER TABLE {table} ADD COLUMN {col} {spec}')
+
+
+def _migrate_costing_sheets(c) -> None:
+    """v4.1: recipe costing became two manual sheets (injection / blowing) where every row has its
+    own typed expense and production. Older recipes are converted once, keeping the same cost per unit."""
+    if 'production' in {r[1] for r in c.execute('PRAGMA table_info(recipe_overheads)')}:
+        return
+    c.execute('ALTER TABLE recipe_overheads ADD COLUMN production REAL NOT NULL DEFAULT 0')
+    _add_column(c, 'recipes', 'cost_type', "TEXT NOT NULL DEFAULT 'injection'")
+    for r in c.execute('SELECT r.id, r.production_qty, p.category FROM recipes r LEFT JOIN products p ON p.id=r.product_id').fetchall():
+        rid, qty, cat = r[0], float(r[1] or 1), r[2]
+        c.execute('UPDATE recipes SET cost_type=? WHERE id=?', ('blowing' if cat == 'bottle' else 'injection', rid))
+        c.execute('UPDATE recipe_overheads SET production=? WHERE recipe_id=?', (qty, rid))
+        base = c.execute('SELECT COALESCE(MAX(sort),0) FROM recipe_overheads WHERE recipe_id=?', (rid,)).fetchone()[0]
+        for n, m in enumerate(c.execute('SELECT COALESCE(NULLIF(m.name,\'\'), p.name, \'Material\'), m.qty_per_unit, m.rate FROM recipe_materials m '
+                                        'LEFT JOIN products p ON p.id=m.product_id WHERE m.recipe_id=? ORDER BY m.sort, m.id', (rid,)).fetchall(), 1):
+            c.execute('INSERT INTO recipe_overheads(recipe_id,name,total_amount,production,sort) VALUES(?,?,?,?,?)',
+                      (rid, m[0], round(float(m[1] or 0) * float(m[2] or 0) * qty, 2), qty, base + n))
+        c.execute('DELETE FROM recipe_materials WHERE recipe_id=?', (rid,))
 
 
 def _split_sql(script: str):

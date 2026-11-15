@@ -23,4 +23,4 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='NewERP', console=Fals
 coll = COLLECT(exe, a.binaries, a.datas, name='NewERP', upx=False)
 if sys.platform == 'darwin':
     app = BUNDLE(coll, name='NewERP.app', icon=icon, bundle_identifier='com.newerp.desktop',
-                 info_plist={'CFBundleShortVersionString': '4.0.0', 'NSHighResolutionCapable': True})
+                 info_plist={'CFBundleShortVersionString': '4.1.0', 'NSHighResolutionCapable': True})

@@ -302,148 +302,114 @@ def daily_stock_report(start: str = '', end: str = ''):
 
 
 # ---------------------------------------------------------------- recipe costing
-DEFAULT_OVERHEADS = ['Electricity Cost', 'Packaging Cost', 'Petty Expenses', 'Line Losses', 'Other Factory Expenses', 'Rent']
+# Two separate, fully manual costing sheets (client request, Nov 2026):
+#   injection = preform costing, blowing = bottle costing.
+# Each row: item | expense (typed) | production (typed) | = expense / production.
+# The sheet total is the sum of the per-unit values. Nothing is pulled from other screens.
+COST_TYPES = {'injection': 'Injection costing (Preforms)', 'blowing': 'Blowing costing (Bottles)'}
+DEFAULT_ITEMS = ['Electricity', 'Packaging', 'Petty Expenses', 'Line Losses', 'Other Factory Expenses', 'Rent']
 
 
-class MaterialIn(BaseModel):
-    product_id: int | None = None
+class CostItemIn(BaseModel):
     name: str = ''
-    qty_per_unit: float = 0
-    rate: float = 0
-
-
-class OverheadIn(BaseModel):
-    name: str
-    total_amount: float = 0
+    expense: float = 0
+    production: float = 0
 
 
 class RecipeIn(BaseModel):
     name: str
-    product_id: int | None = None
-    production_qty: float = 1
-    selling_price: float = 0
+    cost_type: str = 'injection'
     notes: str = ''
-    materials: list[MaterialIn] = []
-    overheads: list[OverheadIn] = []
+    items: list[CostItemIn] = []
 
 
-def recipe_calc(recipe: dict, materials: list[dict], overheads: list[dict]) -> dict:
-    qty = float(recipe['production_qty'] or 1)
-    mats = []
-    for m in materials:
-        cost = r6(float(m['qty_per_unit'] or 0) * float(m['rate'] or 0))
-        mats.append({**m, 'cost_per_unit': cost})
-    ohs = []
-    for o in overheads:
-        per = r6(float(o['total_amount'] or 0) / qty) if qty else 0
-        ohs.append({**o, 'per_unit': per})
-    material_per_unit = r6(sum(m['cost_per_unit'] for m in mats))
-    overhead_per_unit = r6(sum(o['per_unit'] for o in ohs))
-    unit_cost = r6(material_per_unit + overhead_per_unit)
-    sp = float(recipe.get('selling_price') or 0)
-    return {**recipe, 'materials': mats, 'overheads': ohs, 'material_per_unit': material_per_unit,
-            'overhead_per_unit': overhead_per_unit, 'overhead_total': r2(sum(float(o['total_amount'] or 0) for o in ohs)),
-            'unit_cost': unit_cost, 'batch_cost': r2(unit_cost * qty),
-            'margin_per_unit': r6(sp - unit_cost) if sp else None,
-            'margin_percent': round((sp - unit_cost) * 100 / sp, 2) if sp else None}
+def recipe_calc(recipe: dict, items: list[dict]) -> dict:
+    out = []
+    for it in items:
+        exp, prod = float(it['expense'] or 0), float(it['production'] or 0)
+        out.append({'name': it['name'], 'expense': r2(exp), 'production': r6(prod), 'per_unit': r6(exp / prod) if prod else 0.0})
+    return {**recipe, 'cost_type_label': COST_TYPES.get(recipe['cost_type'], recipe['cost_type']), 'items': out,
+            'total_expense': r2(sum(i['expense'] for i in out)), 'total_per_unit': r6(sum(i['per_unit'] for i in out))}
 
 
 def _recipe_dict(c, rid):
-    r = one(c, 'SELECT r.*, p.name product, p.category, p.unit, p.valuation_rate FROM recipes r LEFT JOIN products p ON p.id=r.product_id WHERE r.id=?', (rid,))
+    r = one(c, 'SELECT id, name, cost_type, notes, updated_at FROM recipes WHERE id=?', (rid,))
     if not r:
-        bad('Recipe not found.', 404)
-    mats = rows(c, 'SELECT m.product_id, COALESCE(p.name, m.name) name, p.unit, m.qty_per_unit, m.rate FROM recipe_materials m LEFT JOIN products p ON p.id=m.product_id WHERE m.recipe_id=? ORDER BY m.sort, m.id', (rid,))
-    ohs = rows(c, 'SELECT name, total_amount FROM recipe_overheads WHERE recipe_id=? ORDER BY sort, id', (rid,))
-    return recipe_calc(r, mats, ohs)
+        bad('Costing sheet not found.', 404)
+    items = rows(c, 'SELECT name, total_amount expense, production FROM recipe_overheads WHERE recipe_id=? ORDER BY sort, id', (rid,))
+    return recipe_calc(r, items)
 
 
 @router.get('/recipes')
-def recipes_list():
+def recipes_list(cost_type: str = ''):
     with ro() as c:
-        return [_recipe_dict(c, r['id']) for r in rows(c, 'SELECT id FROM recipes ORDER BY name')]
+        sql, args = 'SELECT id FROM recipes', []
+        if cost_type:
+            sql += ' WHERE cost_type=?'
+            args.append(cost_type)
+        return [_recipe_dict(c, r['id']) for r in rows(c, sql + ' ORDER BY name', args)]
 
 
 @router.get('/recipes/defaults')
 def recipe_defaults():
-    return {'overheads': DEFAULT_OVERHEADS}
+    return {'items': DEFAULT_ITEMS, 'types': COST_TYPES}
 
 
-@router.get('/recipes/suggest')
-def recipe_suggest(month: str, product_id: int | None = None):
-    """Fill overhead totals and production quantity from a month's real expenses and production."""
-    from .api_people import month_range
-    start, end = month_range(month)
+@router.get('/recipes/{rid}')
+def recipe_get(rid: int):
     with ro() as c:
-        exp = {r['name'].lower(): r2(r['amount']) for r in rows(c, 'SELECT ec.name, SUM(e.amount) amount FROM expenses e JOIN expense_categories ec ON ec.id=e.category_id WHERE e.date BETWEEN ? AND ? GROUP BY ec.id', (start, end))}
-        prod_qty = 0.0
-        total_qty = r6(scalar(c, 'SELECT COALESCE(SUM(qty),0) FROM productions WHERE date BETWEEN ? AND ?', (start, end)))
-        if product_id:
-            prod_qty = r6(scalar(c, 'SELECT COALESCE(SUM(qty),0) FROM productions WHERE product_id=? AND date BETWEEN ? AND ?', (product_id, start, end)))
-    mapping = {'Electricity Cost': ['electricity'], 'Packaging Cost': ['packaging'], 'Petty Expenses': ['petty expenses', 'petty'],
-               'Line Losses': ['line losses'], 'Other Factory Expenses': ['other factory expenses', 'factory expenses'], 'Rent': ['rent']}
-    over = []
-    for head in DEFAULT_OVERHEADS:
-        amt = 0.0
-        for key in mapping[head]:
-            if key in exp:
-                amt = exp[key]
-                break
-        over.append({'name': head, 'total_amount': amt})
-    return {'month': month, 'production_qty': prod_qty, 'total_production_all_items': total_qty, 'overheads': over, 'expenses_by_category': exp}
+        return _recipe_dict(c, rid)
 
 
-def _write_recipe(c, rid, x: RecipeIn):
-    c.execute('DELETE FROM recipe_materials WHERE recipe_id=?', (rid,))
+def _recipe_values(x: RecipeIn):
+    name = text(x.name)
+    if not name:
+        bad('Sheet name is required.')
+    if x.cost_type not in COST_TYPES:
+        bad('Choose Injection (preform) or Blowing (bottle) costing.')
+    items = []
+    for n, it in enumerate(x.items, 1):
+        label = text(it.name)
+        if not label and not it.expense and not it.production:
+            continue
+        if not label:
+            bad(f'Row {n}: enter the item name (for example Electricity).')
+        if it.expense < 0 or it.production < 0:
+            bad(f'{label}: expense and production cannot be negative.')
+        if it.expense and not it.production:
+            bad(f'{label}: enter the production to divide the expense by.')
+        items.append((label, r2(it.expense), r6(it.production)))
+    if not items:
+        bad('Add at least one item.')
+    return name, items
+
+
+def _write_items(c, rid, items):
     c.execute('DELETE FROM recipe_overheads WHERE recipe_id=?', (rid,))
-    for n, m in enumerate(x.materials):
-        if not m.product_id and not text(m.name):
-            continue
-        name = text(m.name)
-        if m.product_id:
-            p = one(c, 'SELECT name FROM products WHERE id=?', (m.product_id,))
-            if not p:
-                bad('A recipe material item was not found.')
-            name = p['name']
-        if m.qty_per_unit < 0 or m.rate < 0:
-            bad(f'{name}: quantity and rate cannot be negative.')
-        c.execute('INSERT INTO recipe_materials(recipe_id,product_id,name,qty_per_unit,rate,sort) VALUES(?,?,?,?,?,?)', (rid, m.product_id, name, r6(m.qty_per_unit), r6(m.rate), n))
-    for n, o in enumerate(x.overheads):
-        if not text(o.name):
-            continue
-        if o.total_amount < 0:
-            bad(f'{o.name}: amount cannot be negative.')
-        c.execute('INSERT INTO recipe_overheads(recipe_id,name,total_amount,sort) VALUES(?,?,?,?)', (rid, text(o.name), r2(o.total_amount), n))
-
-
-def _recipe_check(c, x: RecipeIn):
-    if not text(x.name):
-        bad('Recipe name is required.')
-    if x.production_qty <= 0:
-        bad('Production quantity (the number to divide by) must be more than zero.')
-    if x.product_id and not one(c, 'SELECT id FROM products WHERE id=?', (x.product_id,)):
-        bad('Product not found.')
+    c.execute('DELETE FROM recipe_materials WHERE recipe_id=?', (rid,))
+    for n, (label, exp, prod) in enumerate(items):
+        c.execute('INSERT INTO recipe_overheads(recipe_id,name,total_amount,production,sort) VALUES(?,?,?,?,?)', (rid, label, exp, prod, n))
 
 
 @router.post('/recipes')
 def recipe_create(x: RecipeIn):
+    name, items = _recipe_values(x)
     with tx() as c:
-        _recipe_check(c, x)
-        rid = c.execute("INSERT INTO recipes(name,product_id,production_qty,selling_price,notes,updated_at) VALUES(?,?,?,?,?,datetime('now','localtime'))",
-                        (text(x.name), x.product_id, r6(x.production_qty), r6(x.selling_price), x.notes)).lastrowid
-        _write_recipe(c, rid, x)
-        audit(c, 'create', 'recipe', rid, text(x.name), x.model_dump())
+        rid = c.execute("INSERT INTO recipes(name,cost_type,production_qty,notes,updated_at) VALUES(?,?,1,?,datetime('now','localtime'))",
+                        (name, x.cost_type, x.notes)).lastrowid
+        _write_items(c, rid, items)
+        audit(c, 'create', 'recipe', rid, f'{COST_TYPES[x.cost_type]}: {name}', x.model_dump())
         return _recipe_dict(c, rid)
 
 
 @router.put('/recipes/{rid}')
 def recipe_update(rid: int, x: RecipeIn):
+    name, items = _recipe_values(x)
     with tx() as c:
         exists(c, 'recipes', rid)
-        _recipe_check(c, x)
-        c.execute("UPDATE recipes SET name=?,product_id=?,production_qty=?,selling_price=?,notes=?,updated_at=datetime('now','localtime') WHERE id=?",
-                  (text(x.name), x.product_id, r6(x.production_qty), r6(x.selling_price), x.notes, rid))
-        _write_recipe(c, rid, x)
-        audit(c, 'update', 'recipe', rid, text(x.name), x.model_dump())
+        c.execute("UPDATE recipes SET name=?,cost_type=?,notes=?,updated_at=datetime('now','localtime') WHERE id=?", (name, x.cost_type, x.notes, rid))
+        _write_items(c, rid, items)
+        audit(c, 'update', 'recipe', rid, f'{COST_TYPES[x.cost_type]}: {name}', x.model_dump())
         return _recipe_dict(c, rid)
 
 
@@ -454,15 +420,3 @@ def recipe_delete(rid: int):
         c.execute('DELETE FROM recipes WHERE id=?', (rid,))
         audit(c, 'delete', 'recipe', rid, old['name'])
     return {'ok': True}
-
-
-@router.post('/recipes/{rid}/apply-rate')
-def recipe_apply_rate(rid: int):
-    """Use the recipe's final cost per unit as the item's stock valuation rate."""
-    with tx() as c:
-        r = _recipe_dict(c, rid)
-        if not r['product_id']:
-            bad('Link this recipe to a stock item first.')
-        c.execute('UPDATE products SET valuation_rate=? WHERE id=?', (round(r['unit_cost'], 4), r['product_id']))
-        audit(c, 'update', 'product-rate', r['product_id'], f"From recipe {r['name']}: {round(r['unit_cost'], 4)}")
-    return {'ok': True, 'rate': round(r['unit_cost'], 4)}

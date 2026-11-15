@@ -161,136 +161,119 @@ async function productionForm(box, { type, row = null, onSaved, onCancel }) {
 }
 
 // ================================================================ RECIPE COSTING
-export async function renderRecipes(el) {
-  setHeader('Recipe Costing', 'Cost per unit = materials per unit + every expense head ÷ production quantity. Add your own heads with “Add item”.', '<button class="btn primary" data-new>+ New recipe</button>');
-  el.innerHTML = '<div class="panel" data-list></div>';
+// Two separate manual sheets. Each row: item | expense | production | = expense / production.
+// The total of the last column is the cost per unit. Nothing is linked to other screens.
+const COST_TABS = [['injection', 'Injection costing (Preforms)'], ['blowing', 'Blowing costing (Bottles)']];
+const f4 = v => (Math.round(n(v) * 10000) / 10000).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+export async function renderRecipes(el, params) {
+  let tab = params.tab === 'blowing' ? 'blowing' : 'injection';
+  const label = () => COST_TABS.find(t => t[0] === tab)[1];
+  el.innerHTML = '<div class="tabs" data-tabs></div><div class="panel" data-list></div>';
   const load = async () => {
-    const rows = await get('/api/recipes');
+    setHeader('Recipe Costing', 'Enter each expense and its production by hand. Expense divided by production gives the value per unit, and the total is the cost.',
+      `<button class="btn primary" data-new>+ New ${tab === 'injection' ? 'injection (preform)' : 'blowing (bottle)'} sheet</button>`);
+    $('[data-new]').onclick = () => costSheetForm({ cost_type: tab }, load);
+    const rows = await get(`/api/recipes?cost_type=${tab}`);
     const t = table($('[data-list]', el), {
-      rows, exportTitle: 'Recipe costing summary', empty: 'No recipes yet. Click “New recipe” to work out the cost of a preform or bottle.',
+      rows, exportTitle: label(), empty: `No ${tab === 'injection' ? 'injection (preform)' : 'blowing (bottle)'} costing sheets yet. Click "+ New" above to make one.`,
       columns: [
-        { key: 'name', label: 'Recipe', render: r => `<b>${esc(r.name)}</b>` }, { key: 'product', label: 'Stock item' },
-        { key: 'production_qty', label: 'Divided by (production qty)', type: 'qty' },
-        { key: 'material_per_unit', label: 'Material / unit', type: 'money' }, { key: 'overhead_per_unit', label: 'Expenses / unit', type: 'money' },
-        { key: 'unit_cost', label: 'Final cost / unit', type: 'money', render: r => `<b>${n(r.unit_cost).toFixed(4)}</b>` },
-        { key: 'selling_price', label: 'Selling price', type: 'money' },
-        { key: 'margin_per_unit', label: 'Profit / unit', type: 'money', render: r => r.margin_per_unit === null ? '' : `<span class="${r.margin_per_unit < 0 ? 'neg' : 'pos'}">${n(r.margin_per_unit).toFixed(4)} (${r.margin_percent}%)</span>` },
-        { key: 'updated_at', label: 'Updated' },
+        { key: 'name', label: 'Sheet', render: r => `<b>${esc(r.name)}</b>` },
+        { key: 'items', label: 'Items', type: 'qty', value: r => r.items.length },
+        { key: 'total_expense', label: 'Total expense', type: 'money' },
+        { key: 'total_per_unit', label: 'Cost per unit', type: 'money', render: r => `<b>${f4(r.total_per_unit)}</b>`, exportValue: r => r.total_per_unit },
+        { key: 'updated_at', label: 'Last saved' },
       ],
-      onRow: r => recipeForm(r, load),
-      actions: () => actBtns(['edit', 'Open'], ['del', 'Delete', 'del']),
+      onRow: r => costSheetForm(r, load),
+      actions: () => actBtns(['edit', 'Open'], ['copy', '⧉ Copy'], ['del', 'Delete', 'del']),
     });
-    t.onAct((a, r) => { if (a === 'edit') recipeForm(r, load); if (a === 'del') confirmDelete(`recipe "${r.name}"`, `/api/recipes/${r.id}`, load); });
+    t.onAct((a, r) => {
+      if (a === 'edit') costSheetForm(r, load);
+      if (a === 'copy') costSheetForm({ ...r, id: null, name: `${r.name} (copy)` }, load);
+      if (a === 'del') confirmDelete(`costing sheet "${r.name}"`, `/api/recipes/${r.id}`, load);
+    });
   };
-  $('[data-new]').onclick = () => recipeForm(null, load);
+  tabs($('[data-tabs]', el), COST_TABS.map(([k, l]) => [k, (k === 'injection' ? '🔹 ' : '🍶 ') + l]), tab, t => { tab = t; load(); });
   await load();
 }
 
-async function recipeForm(r, after) {
-  const L = await lookups();
-  const defaults = (await get('/api/recipes/defaults')).overheads;
-  const stock = await get('/api/products');
-  const rateOf = id => { const p = stock.find(x => x.id === +id); return p ? (p.valuation_rate || p.last_purchase_rate || 0) : 0; };
+async function costSheetForm(r, after) {
+  const defaults = (await get('/api/recipes/defaults')).items;
+  const editing = !!r.id;
+  const typeLabel = COST_TABS.find(t => t[0] === r.cost_type)?.[1] || COST_TABS[0][1];
   const m = modal({
-    title: r ? `Recipe — ${r.name}` : 'New recipe', size: 'xl',
+    title: editing ? `${typeLabel}: ${r.name}` : `New sheet: ${typeLabel}`, size: 'lg',
     body: `<div class="form-grid">
-        <label class="f c4">Recipe name <span class="req">*</span><input class="i" name="name" value="${esc(r?.name || '')}" placeholder="e.g. 1500ML bottle"></label>
-        <label class="f c4">Stock item (optional)${comboHTML('product_id', [{ value: '', label: '— none —' }, ...opts(L.products.filter(p => p.category !== 'raw'), { sub: 'category' })], r?.product_id || '', 'Preform / bottle…')}</label>
-        <label class="f c2">Production quantity <span class="req">*</span><input class="i num" data-num name="production_qty" value="${r?.production_qty || ''}" placeholder="e.g. 100000"><small>All expenses are divided by this</small></label>
-        <label class="f c2">Selling price / unit<input class="i num" data-num name="selling_price" value="${r?.selling_price || ''}" placeholder="optional"></label>
+        <label class="f c8">Sheet name <span class="req">*</span><input class="i" name="name" value="${esc(r.name || '')}" placeholder="e.g. 28G preform, November 2026"></label>
+        <label class="f c4">Sheet type<select class="i" name="cost_type">${COST_TABS.map(([k, l]) => `<option value="${k}" ${k === r.cost_type ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
-      <div class="row" style="margin:14px 0 6px"><b>A. Materials per unit</b><span class="muted small">quantity per one unit × rate</span></div>
-      <table class="lines"><thead><tr><th style="width:38%">Material</th><th>Qty per unit</th><th>Rate (Rs)</th><th class="right">Cost per unit</th><th></th></tr></thead><tbody data-mats></tbody></table>
-      <button type="button" class="btn sm" data-addmat>+ Add material</button>
-      <div class="row" style="margin:16px 0 6px"><b>B. Expenses ÷ production</b><span class="muted small">total amount ÷ production quantity = value per unit</span><span class="spacer"></span>
-        <input class="i" type="month" style="width:150px" data-month value="${thisMonth()}"><button type="button" class="btn sm" data-fill>Fill from this month's expenses & production</button></div>
-      <table class="lines"><thead><tr><th style="width:38%">Expense head</th><th>Total amount (Rs)</th><th class="center">÷ production</th><th class="right">= Value per unit</th><th></th></tr></thead><tbody data-ohs></tbody></table>
-      <button type="button" class="btn sm" data-addoh>+ Add item</button>
-      <div class="row" style="align-items:flex-start;margin-top:16px"><label class="f" style="flex:1">Notes<textarea class="i" name="notes" rows="2">${esc(r?.notes || '')}</textarea></label>
-        <div class="totals-box">
-          <div class="tr"><span>A. Materials per unit</span><b data-ma>0</b></div>
-          <div class="tr"><span>B. Expenses per unit</span><b data-ov>0</b></div>
-          <div class="tr big"><span>Final cost per unit</span><span data-uc>0</span></div>
-          <div class="tr muted"><span>Cost of full production</span><span data-bc>0</span></div>
-          <div class="tr"><span>Profit per unit</span><b data-mg></b></div>
-        </div></div>`,
-    foot: `${r ? '<button class="btn danger" data-del>Delete</button><button class="btn" data-apply title="Use the final cost as this item\'s stock valuation rate">Use as stock valuation rate</button>' : ''}<button class="btn" data-print>⬇ PDF</button><span class="spacer"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-save>Save recipe</button>`,
+      <div class="hint" style="margin-top:12px">Type the expense and the production for each item. Value = expense ÷ production. The total at the bottom is the final cost.</div>
+      <table class="lines"><thead><tr><th style="width:4%">#</th><th style="width:34%">Item</th><th>Expense (Rs)</th><th>Production</th><th class="right">= Expense ÷ Production</th><th></th></tr></thead>
+        <tbody data-items></tbody>
+        <tfoot><tr><td></td><td class="bold" style="padding-top:10px">Total</td><td class="amt" data-texp></td><td></td><td class="amt" style="font-size:16px" data-tpu></td><td></td></tr></tfoot></table>
+      <div class="row" style="margin-top:6px"><button type="button" class="btn sm" data-add>+ Add item</button><button type="button" class="btn sm" data-copyprod title="Fill the production of the first row into every empty production box">Copy first production to empty rows</button></div>
+      <div class="totals-box" style="margin-top:14px"><div class="tr big"><span>Final cost per unit</span><span data-final>0</span></div></div>
+      <label class="f" style="margin-top:10px">Notes<textarea class="i" name="notes" rows="2">${esc(r.notes || '')}</textarea></label>`,
+    foot: `${editing ? '<button class="btn danger" data-del>Delete</button>' : ''}<button class="btn" data-xlsx>⬇ Excel</button><button class="btn" data-pdf>⬇ PDF</button><span class="spacer"></span><button class="btn" data-x>Cancel</button><button class="btn primary" data-save>Save sheet</button>`,
   });
-  const mats = $('[data-mats]', m.el), ohs = $('[data-ohs]', m.el);
-  const pq = () => parseNum($('[name=production_qty]', m.el).value) || 0;
-  const addMat = (x = {}) => {
+  const body = $('[data-items]', m.el);
+  const renumber = () => $$('tr', body).forEach((tr, i) => { $('[data-n]', tr).textContent = i + 1; });
+  const addRow = (it = {}) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${comboHTML('product_id', opts(L.products, { sub: p => p.category }), x.product_id || '', 'Material…')}</td><td><input class="i num" data-num name="q" value="${x.qty_per_unit ?? ''}" placeholder="0"></td>
-      <td><input class="i num" data-num name="rate" value="${x.rate ?? ''}" placeholder="0"></td><td class="amt" data-c>0</td><td><button type="button" class="icon-btn del">✕</button></td>`;
-    mats.appendChild(tr);
-    initCombos(tr);
-    $('[name=product_id]', tr).addEventListener('change', () => { if (!parseNum($('[name=rate]', tr).value)) $('[name=rate]', tr).value = rateOf($('[name=product_id]', tr).value); calc(); });
-    $('.del', tr).onclick = () => { tr.remove(); calc(); };
+    tr.innerHTML = `<td class="muted" data-n style="padding-top:10px"></td><td><input class="i" name="iname" value="${esc(it.name || '')}" placeholder="e.g. Electricity"></td>
+      <td><input class="i num" data-num name="iexp" value="${it.expense || ''}" placeholder="0"></td>
+      <td><input class="i num" data-num name="iprod" value="${it.production || ''}" placeholder="0"></td>
+      <td class="amt" data-pu>0.00</td><td><button type="button" class="icon-btn del" title="Remove row">✕</button></td>`;
+    body.appendChild(tr);
+    $('.del', tr).onclick = () => { tr.remove(); renumber(); calc(); };
     tr.addEventListener('input', calc);
+    renumber();
+    return tr;
   };
-  const addOh = (x = {}) => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td><input class="i" name="oname" value="${esc(x.name || '')}" placeholder="e.g. Labour, Moulding, Transport"></td><td><input class="i num" data-num name="oamt" value="${x.total_amount ?? ''}" placeholder="0"></td>
-      <td class="center muted" data-div style="padding-top:10px"></td><td class="amt" data-p>0</td><td><button type="button" class="icon-btn del">✕</button></td>`;
-    ohs.appendChild(tr);
-    $('.del', tr).onclick = () => { tr.remove(); calc(); };
-    tr.addEventListener('input', calc);
-  };
-  const f4 = v => (Math.round(v * 10000) / 10000).toLocaleString('en-PK', { maximumFractionDigits: 4 });
+  const read = () => $$('tr', body).map(tr => ({ name: $('[name=iname]', tr).value.trim(), expense: parseNum($('[name=iexp]', tr).value), production: parseNum($('[name=iprod]', tr).value) }));
   const calc = () => {
-    let ma = 0, ov = 0;
-    $$('tr', mats).forEach(tr => { const c = (parseNum($('[name=q]', tr).value) || 0) * (parseNum($('[name=rate]', tr).value) || 0); $('[data-c]', tr).textContent = f4(c); ma += c; });
-    $$('tr', ohs).forEach(tr => { const a = parseNum($('[name=oamt]', tr).value) || 0; const p = pq() ? a / pq() : 0; $('[data-div]', tr).textContent = `÷ ${qty(pq())}`; $('[data-p]', tr).textContent = f4(p); ov += p; });
-    const uc = ma + ov, sp = parseNum($('[name=selling_price]', m.el).value) || 0;
-    $('[data-ma]', m.el).textContent = f4(ma); $('[data-ov]', m.el).textContent = f4(ov); $('[data-uc]', m.el).textContent = 'Rs ' + f4(uc);
-    $('[data-bc]', m.el).textContent = 'Rs ' + money(uc * pq());
-    $('[data-mg]', m.el).innerHTML = sp ? `<span class="${sp - uc < 0 ? 'neg' : 'pos'}">${f4(sp - uc)} (${((sp - uc) / sp * 100).toFixed(1)}%)</span>` : '<span class="muted">enter selling price</span>';
+    let te = 0, tp = 0;
+    $$('tr', body).forEach(tr => {
+      const e = parseNum($('[name=iexp]', tr).value) || 0, p = parseNum($('[name=iprod]', tr).value) || 0;
+      const v = p ? e / p : 0;
+      $('[data-pu]', tr).textContent = p ? f4(v) : (e ? 'enter production' : '0.00');
+      te += e; tp += v;
+    });
+    $('[data-texp]', m.el).textContent = money(te);
+    $('[data-tpu]', m.el).textContent = f4(tp);
+    $('[data-final]', m.el).textContent = 'Rs ' + f4(tp);
   };
-  initCombos(m.el);
-  (r ? r.materials : [{}]).forEach(addMat);
-  (r ? r.overheads : defaults.map(name => ({ name, total_amount: '' }))).forEach(addOh);
-  $('[data-addmat]', m.el).onclick = () => addMat();
-  $('[data-addoh]', m.el).onclick = () => { addOh(); $$('[name=oname]', ohs).pop().focus(); };
-  $('[name=production_qty]', m.el).addEventListener('input', calc);
-  $('[name=selling_price]', m.el).addEventListener('input', calc);
-  $('[data-fill]', m.el).onclick = async () => {
-    const s = await guard(() => get(`/api/recipes/suggest?${qs({ month: $('[data-month]', m.el).value, product_id: $('[name=product_id]', m.el).value })}`));
-    $$('tr', ohs).forEach(tr => { const hit = s.overheads.find(o => o.name.toLowerCase() === $('[name=oname]', tr).value.trim().toLowerCase()); if (hit) $('[name=oamt]', tr).value = hit.total_amount; });
-    if (s.production_qty) $('[name=production_qty]', m.el).value = s.production_qty;
-    else if (s.total_production_all_items && await confirmBox(`No production of this item found in that month. Use total production of all items (${qty(s.total_production_all_items)})?`)) $('[name=production_qty]', m.el).value = s.total_production_all_items;
-    calc();
-    toast('Filled from expenses entered for ' + $('[data-month]', m.el).value);
-  };
+  (editing || r.items ? r.items : defaults.map(name => ({ name }))).forEach(addRow);
   calc();
-  const collect = () => ({
-    name: $('[name=name]', m.el).value.trim(), product_id: +$('[name=product_id]', m.el).value || null, production_qty: pq(), selling_price: parseNum($('[name=selling_price]', m.el).value) || 0,
-    notes: $('[name=notes]', m.el).value,
-    materials: $$('tr', mats).map(tr => ({ product_id: +$('[name=product_id]', tr).value || null, qty_per_unit: parseNum($('[name=q]', tr).value) || 0, rate: parseNum($('[name=rate]', tr).value) || 0 })).filter(x => x.product_id),
-    overheads: $$('tr', ohs).map(tr => ({ name: $('[name=oname]', tr).value.trim(), total_amount: parseNum($('[name=oamt]', tr).value) || 0 })).filter(x => x.name),
-  });
+  $('[data-add]', m.el).onclick = () => { $('[name=iname]', addRow()).focus(); };
+  $('[data-copyprod]', m.el).onclick = () => {
+    const first = $$('[name=iprod]', body).find(i => parseNum(i.value) > 0);
+    if (!first) return toast('Enter the production in at least one row first', true);
+    $$('[name=iprod]', body).forEach(i => { if (!parseNum(i.value)) i.value = first.value; });
+    calc();
+  };
+  const collect = () => ({ name: $('[name=name]', m.el).value.trim(), cost_type: $('[name=cost_type]', m.el).value, notes: $('[name=notes]', m.el).value, items: read().filter(i => i.name || i.expense || i.production) });
+  const exp = fmt => {
+    const b = collect();
+    const items = b.items.map((i, k) => ({ n: k + 1, name: i.name, expense: i.expense, production: i.production, per_unit: i.production ? i.expense / i.production : 0 }));
+    const total = items.reduce((s, i) => s + i.per_unit, 0);
+    exportFile(fmt, `${COST_TABS.find(t => t[0] === b.cost_type)[1]}: ${b.name || 'sheet'}`, '', [{
+      columns: [{ key: 'n', label: '#', type: 'number' }, { key: 'name', label: 'Item' }, { key: 'expense', label: 'Expense (Rs)', type: 'money' }, { key: 'production', label: 'Production', type: 'qty' }, { key: 'per_unit', label: 'Expense / Production', type: 'number' }],
+      rows: items, totals: { name: 'Total (final cost per unit)', expense: items.reduce((s, i) => s + i.expense, 0), per_unit: Math.round(total * 10000) / 10000 },
+    }]);
+  };
+  $('[data-xlsx]', m.el).onclick = () => exp('xlsx');
+  $('[data-pdf]', m.el).onclick = () => exp('pdf');
   $('[data-save]', m.el).onclick = async () => {
     const b = collect();
-    if (!b.name) return toast('Enter a recipe name', true);
-    if (!(b.production_qty > 0)) return toast('Enter the production quantity to divide expenses by', true);
-    try { r ? await put(`/api/recipes/${r.id}`, b) : await post('/api/recipes', b); toast('Recipe saved'); m.close(); after && after(); } catch (e) { toast(e.message, true); }
+    if (!b.name) return toast('Enter a sheet name', true);
+    if (b.items.some(i => Number.isNaN(i.expense) || Number.isNaN(i.production))) return toast('Expense and production must be numbers', true);
+    try {
+      editing ? await put(`/api/recipes/${r.id}`, b) : await post('/api/recipes', b);
+      toast('Costing sheet saved');
+      m.close();
+      after && after();
+    } catch (e) { toast(e.message, true); }
   };
-  $('[data-print]', m.el).onclick = () => {
-    const b = collect();
-    const matRows = $$('tr', mats).map(tr => ({ name: $('[data-combo-input]', tr).value, q: parseNum($('[name=q]', tr).value), rate: parseNum($('[name=rate]', tr).value), c: $('[data-c]', tr).textContent }));
-    const ohRows = $$('tr', ohs).map(tr => ({ name: $('[name=oname]', tr).value, amt: parseNum($('[name=oamt]', tr).value), div: pq(), per: $('[data-p]', tr).textContent }));
-    exportFile('pdf', `Recipe costing — ${b.name}`, `Production quantity: ${qty(pq())}`, [
-      { title: 'A. Materials per unit', columns: [{ key: 'name', label: 'Material' }, { key: 'q', label: 'Qty / unit', type: 'number' }, { key: 'rate', label: 'Rate', type: 'number' }, { key: 'c', label: 'Cost / unit' }], rows: matRows },
-      { title: 'B. Expenses ÷ production', columns: [{ key: 'name', label: 'Head' }, { key: 'amt', label: 'Total', type: 'money' }, { key: 'div', label: '÷ Production', type: 'qty' }, { key: 'per', label: 'Value / unit' }], rows: ohRows },
-      { title: 'Result', columns: [{ key: 'k', label: '' }, { key: 'v', label: 'Rs' }], rows: [{ k: 'Materials per unit', v: $('[data-ma]', m.el).textContent }, { k: 'Expenses per unit', v: $('[data-ov]', m.el).textContent }, { k: 'FINAL COST PER UNIT', v: $('[data-uc]', m.el).textContent }, { k: 'Profit per unit', v: $('[data-mg]', m.el).textContent }] },
-    ]);
-  };
-  if (r) {
-    $('[data-del]', m.el).onclick = async () => { if (await confirmDelete(`recipe "${r.name}"`, `/api/recipes/${r.id}`, after)) m.close(); };
-    $('[data-apply]', m.el).onclick = async () => {
-      if (!r.product_id) return toast('Choose a stock item for this recipe and save first', true);
-      const x = await guard(() => post(`/api/recipes/${r.id}/apply-rate`));
-      invalidate();
-      toast(`Valuation rate of ${r.product} set to ${x.rate}`);
-    };
-  }
+  if (editing) $('[data-del]', m.el).onclick = async () => { if (await confirmDelete(`costing sheet "${r.name}"`, `/api/recipes/${r.id}`, after)) m.close(); };
 }
