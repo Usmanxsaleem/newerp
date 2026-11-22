@@ -243,7 +243,8 @@ CREATE TABLE IF NOT EXISTS purchases(
   gst_rate REAL NOT NULL DEFAULT 0,
   subtotal REAL NOT NULL DEFAULT 0, gst_amount REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '', batch_id INTEGER,
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), updated_at TEXT
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), updated_at TEXT,
+  add_to_stock INTEGER NOT NULL DEFAULT 1   -- 0 = bill only (supplier ledger / payables), stock not moved
 );
 CREATE INDEX IF NOT EXISTS ix_purchases_supplier ON purchases(supplier_id, date);
 CREATE INDEX IF NOT EXISTS ix_purchases_date ON purchases(date);
@@ -269,6 +270,7 @@ CREATE TABLE IF NOT EXISTS payments(
   account_id INTEGER NOT NULL REFERENCES accounts(id),  -- cash / bank account
   amount REAL NOT NULL CHECK(amount > 0),
   reference TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+  tax_deducted REAL NOT NULL DEFAULT 0,  -- income tax withheld by the customer on a receipt (extra credit to the customer)
   sale_id INTEGER REFERENCES sales(id) ON DELETE CASCADE,          -- "paid now" on an invoice
   purchase_id INTEGER REFERENCES purchases(id) ON DELETE CASCADE,  -- "paid now" on a bill
   batch_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
@@ -439,6 +441,7 @@ CREATE VIEW acc AS SELECT
   (SELECT id FROM accounts WHERE code='3000') equity_open,
   (SELECT id FROM accounts WHERE code='1100') ar,
   (SELECT id FROM accounts WHERE code='1250') gst_in,
+  (SELECT id FROM accounts WHERE code='1260') wht,
   (SELECT id FROM accounts WHERE code='1400') fixed_assets,
   (SELECT id FROM accounts WHERE code='2000') ap,
   (SELECT id FROM accounts WHERE code='2050') gst_out,
@@ -477,6 +480,9 @@ CREATE VIEW gl_signed AS
        CASE p.party_type WHEN 'customer' THEN acc.ar WHEN 'supplier' THEN acc.ap ELSE p.category_account_id END,
        CASE p.direction WHEN 'in' THEN -p.amount ELSE p.amount END, 'payment', p.id, p.reference, COALESCE(p.description,'')
        FROM payments p, acc
+  -- income tax deducted by customers on receipts: clears receivable, held as advance tax
+  UNION ALL SELECT p.date, acc.wht, p.tax_deducted, 'payment', p.id, p.reference, 'Income tax deducted by customer' FROM payments p, acc WHERE p.tax_deducted<>0
+  UNION ALL SELECT p.date, acc.ar, -p.tax_deducted, 'payment', p.id, p.reference, 'Income tax deducted by customer' FROM payments p, acc WHERE p.tax_deducted<>0
   -- transfers between cash and bank
   UNION ALL SELECT t.date, t.to_account_id, t.amount, 'transfer', t.id, 'TRANSFER', t.notes FROM transfers t
   UNION ALL SELECT t.date, t.from_account_id, -t.amount, 'transfer', t.id, 'TRANSFER', t.notes FROM transfers t
@@ -516,7 +522,7 @@ CREATE VIEW gl AS SELECT date, account_id, CASE WHEN amt>0 THEN amt ELSE 0 END d
 -- Stock quantities. Sales invoices do NOT move stock (client rule): dispatch is a manual stock-out.
 CREATE VIEW stock_moves AS
   SELECT p.opening_date date, p.id product_id, p.opening_qty qty, 'opening' source, p.id source_id, 'Opening stock' memo FROM products p WHERE p.opening_qty<>0
-  UNION ALL SELECT pu.date, l.product_id, CASE pu.kind WHEN 'purchase' THEN l.qty ELSE -l.qty END, CASE pu.kind WHEN 'purchase' THEN 'purchase' ELSE 'purchase_return' END, pu.id, su.name||CASE WHEN pu.bill_no<>'' THEN ' / '||pu.bill_no ELSE '' END FROM purchase_lines l JOIN purchases pu ON pu.id=l.purchase_id JOIN suppliers su ON su.id=pu.supplier_id
+  UNION ALL SELECT pu.date, l.product_id, CASE pu.kind WHEN 'purchase' THEN l.qty ELSE -l.qty END, CASE pu.kind WHEN 'purchase' THEN 'purchase' ELSE 'purchase_return' END, pu.id, su.name||CASE WHEN pu.bill_no<>'' THEN ' / '||pu.bill_no ELSE '' END FROM purchase_lines l JOIN purchases pu ON pu.id=l.purchase_id JOIN suppliers su ON su.id=pu.supplier_id WHERE pu.add_to_stock=1
   UNION ALL SELECT pr.date, pr.product_id, pr.qty, 'production_out', pr.id, 'Produced ('||pr.production_type||')' FROM productions pr
   UNION ALL SELECT pr.date, i.product_id, -i.qty, 'production_in', pr.id, 'Used in production of '||po.name FROM production_inputs i JOIN productions pr ON pr.id=i.production_id JOIN products po ON po.id=pr.product_id
   UNION ALL SELECT a.date, a.product_id, CASE a.direction WHEN 'in' THEN a.qty ELSE -a.qty END, CASE a.direction WHEN 'in' THEN 'stock_in' ELSE 'stock_out' END, a.id, a.reason||CASE WHEN a.reference<>'' THEN ' / '||a.reference ELSE '' END FROM stock_adjustments a;
@@ -527,6 +533,7 @@ SYSTEM_ACCOUNTS = [
     ('1010', 'Bank Account', 'asset', 'bank'),
     ('1100', 'Accounts Receivable (Customers)', 'asset', ''),
     ('1250', 'Input GST (Sales Tax Receivable)', 'asset', ''),
+    ('1260', 'Income Tax Deducted by Customers (Advance Tax)', 'asset', ''),
     ('1400', 'Fixed Assets', 'asset', ''),
     ('2000', 'Accounts Payable (Suppliers)', 'liability', ''),
     ('2050', 'Output GST (Sales Tax Payable)', 'liability', ''),
@@ -558,6 +565,7 @@ DEFAULT_SETTINGS = {
     'company_ntn': '',
     'currency': 'PKR',
     'default_gst_rate': '18',
+    'income_tax_rate': '5.5',  # income tax customers deduct when paying (Cash & Bank receipt)
     'invoice_prefix': 'INV-',
     'invoice_footer': 'Thank you for your business.',
 }
@@ -572,6 +580,7 @@ def init_db() -> None:
         c.execute('BEGIN IMMEDIATE')
         for stmt in _split_sql(SCHEMA):
             c.execute(stmt)
+        _free_system_code(c, '1260')
         for code, name, typ, kind in SYSTEM_ACCOUNTS:
             c.execute('INSERT OR IGNORE INTO accounts(code,name,type,kind,is_system) VALUES(?,?,?,?,1)', (code, name, typ, kind))
         if not c.execute('SELECT 1 FROM expense_categories LIMIT 1').fetchone():
@@ -588,6 +597,8 @@ def init_db() -> None:
         _add_column(c, 'partner_entries', 'batch_id', 'INTEGER')
         _add_column(c, 'payroll', 'batch_id', 'INTEGER')
         _add_column(c, 'assets', 'batch_id', 'INTEGER')
+        _add_column(c, 'purchases', 'add_to_stock', 'INTEGER NOT NULL DEFAULT 1')
+        _add_column(c, 'payments', 'tax_deducted', 'REAL NOT NULL DEFAULT 0')
         for stmt in _split_sql(VIEWS):
             c.execute(stmt)
         c.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
@@ -598,6 +609,18 @@ def init_db() -> None:
         raise
     finally:
         c.close()
+
+
+def _free_system_code(c, code: str) -> None:
+    """v4.2 added system account 1260. If the user had already typed that code for an account of
+    their own, give their account the next free code (all links use the id, so nothing else changes)."""
+    r = c.execute('SELECT id, type FROM accounts WHERE code=? AND is_system=0', (code,)).fetchone()
+    if not r:
+        return
+    used = {x[0] for x in c.execute('SELECT code FROM accounts')}
+    base = {'asset': 1500, 'liability': 2500, 'equity': 3500, 'income': 4500, 'expense': 5300}.get(r[1], 1500)
+    new = next(str(n) for n in range(base, base + 5000) if str(n) not in used)
+    c.execute('UPDATE accounts SET code=? WHERE id=?', (new, r[0]))
 
 
 def _add_column(c, table: str, col: str, spec: str) -> None:

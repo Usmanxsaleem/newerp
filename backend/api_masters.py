@@ -572,7 +572,15 @@ def settings_get():
 
 @router.put('/settings')
 def settings_put(data: dict):
-    allowed = {'company_name', 'company_address', 'company_phone', 'company_ntn', 'currency', 'default_gst_rate', 'invoice_prefix', 'invoice_footer'}
+    allowed = {'company_name', 'company_address', 'company_phone', 'company_ntn', 'currency', 'default_gst_rate', 'invoice_prefix', 'invoice_footer', 'income_tax_rate'}
+    for k in ('default_gst_rate', 'income_tax_rate'):
+        if k in data and data[k] not in (None, ''):
+            try:
+                v = float(str(data[k]).replace('%', '').strip())
+            except ValueError:
+                v = -1
+            if not 0 <= v <= 100:
+                bad('Tax rates must be a number between 0 and 100.')
     with tx() as c:
         for k, v in data.items():
             if k in allowed:

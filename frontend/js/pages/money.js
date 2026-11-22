@@ -35,6 +35,7 @@ export async function renderCash(el, params) {
           { key: 'reference', label: 'Ref / Cheque #' },
           { key: 'description', label: 'Details', cls: 'wrap', render: r => esc(r.description) + (r.linked_invoice ? ` <span class="badge blue">with ${esc(r.linked_invoice)}</span>` : '') + (r.linked_bill ? ` <span class="badge blue">with ${esc(r.linked_bill)}</span>` : '') },
           { key: 'in', label: 'Money in', type: 'money', total: true, value: r => r.direction === 'in' ? r.amount : 0, render: r => r.direction === 'in' ? money(r.amount) : '' },
+          { key: 'tax_deducted', label: 'Income tax deducted', type: 'money', total: true, value: r => r.tax_deducted || 0, render: r => r.tax_deducted ? money(r.tax_deducted) : '' },
           { key: 'out', label: 'Money out', type: 'money', total: true, value: r => r.direction === 'out' ? r.amount : 0, render: r => r.direction === 'out' ? money(r.amount) : '' },
         ],
         onRow: r => paymentForm({ row: r, after: reload }),
@@ -162,7 +163,16 @@ export async function paymentForm({ row = null, direction = 'in', customer = nul
         <label class="f c6" data-ws>Supplier <span class="req">*</span>${comboHTML('supplier_id', opts(L.suppliers, { keep: row?.supplier_id }), row?.supplier_id || supplier || '', 'Type supplier name…')}</label>
         <label class="f c6" data-wo>Account head <span class="req">*</span>${comboHTML('category_account_id', opts(otherAccounts, { label: a => `${a.name}`, sub: a => a.type }), row?.category_account_id || '', 'e.g. Other Income, Loan, Rent…')}<small>For expenses with a category, use the Expenses page instead.</small></label>
         <div class="c6" data-bal style="align-self:center"></div>
-        <label class="f c4">Amount (Rs) <span class="req">*</span><input class="i num" data-num name="amount" style="font-size:17px;font-weight:700" value="${row?.amount || ''}"></label>
+        <div class="c12" data-wtax>
+          <label class="check"><input type="checkbox" name="has_tax" ${row?.tax_deducted ? 'checked' : ''}> Customer deducted income tax from this payment</label>
+          <div class="form-grid" data-taxbox style="margin-top:8px">
+            <label class="f c4">Bill amount before tax (optional)<input class="i num" data-num name="gross" placeholder="e.g. 100,000"><small>Type it and the tax and amount received are worked out.</small></label>
+            <label class="f c2">Income tax %<input class="i num" data-num name="tax_rate" value="${esc(String(L.settings.income_tax_rate ?? '5.5'))}"></label>
+            <label class="f c3">Income tax deducted (Rs)<input class="i num" data-num name="tax_deducted" value="${row?.tax_deducted || ''}" placeholder="0"></label>
+            <div class="c3" data-taxsum style="align-self:center"></div>
+          </div>
+        </div>
+        <label class="f c4"><span data-amtl>Amount (Rs)</span> <span class="req">*</span><input class="i num" data-num name="amount" style="font-size:17px;font-weight:700" value="${row?.amount || ''}"></label>
         <label class="f c4">Cash / Bank account<select class="i" name="account_id">${opts(L.money_accounts, { keep: row?.account_id }).map(o => `<option value="${o.value}" ${row && o.value === row.account_id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>
         <label class="f c4">Date<input class="i" type="date" name="date" value="${row?.date || today()}"></label>
         <label class="f c4">Reference / cheque #<input class="i" name="reference" value="${esc(row?.reference || '')}"></label>
@@ -172,27 +182,60 @@ export async function paymentForm({ row = null, direction = 'in', customer = nul
   });
   initCombos(m.el);
   const balances = { customer: await get('/api/customers'), supplier: await get('/api/suppliers') };
+  // ---- income tax deducted by the customer (receipts from customers only)
+  const taxOn = () => st.direction === 'in' && st.party_type === 'customer' && !row?.sale_id && $('[name=has_tax]', m.el).checked;
+  const taxNow = () => taxOn() ? parseNum($('[name=tax_deducted]', m.el).value) : 0;
+  const rate = () => { const r = parseNum($('[name=tax_rate]', m.el).value); return r > 0 && r < 100 ? r : 0; };
+  const round2 = x => Math.round(x * 100) / 100;
+  let taxManual = !!row?.tax_deducted;
+  const showTax = () => {
+    const can = st.direction === 'in' && st.party_type === 'customer' && !row?.sale_id;
+    $('[data-wtax]', m.el).style.display = can ? '' : 'none';
+    $('[data-taxbox]', m.el).style.display = taxOn() ? '' : 'none';
+    $('[data-amtl]', m.el).textContent = taxOn() ? 'Amount actually received (Rs)' : 'Amount (Rs)';
+    const amt = parseNum($('[name=amount]', m.el).value) || 0;
+    $('[data-taxsum]', m.el).innerHTML = taxOn() && amt ? `Cleared from customer balance:<br><b>Rs ${money(round2(amt + (taxNow() || 0)))}</b>` : '';
+  };
+  const fromGross = () => {
+    const g = parseNum($('[name=gross]', m.el).value) || 0;
+    if (!g) return;
+    const t = round2(g * rate() / 100);
+    $('[name=tax_deducted]', m.el).value = t || '';
+    $('[name=amount]', m.el).value = round2(g - t);
+    taxManual = false;
+  };
+  const fromReceived = () => {
+    if (taxManual) return;
+    const a = parseNum($('[name=amount]', m.el).value) || 0;
+    const r = rate();
+    $('[name=tax_deducted]', m.el).value = a && r ? round2(a * r / (100 - r)) : '';
+  };
+  $('[name=has_tax]', m.el).addEventListener('change', () => { if ($('[name=has_tax]', m.el).checked && !parseNum($('[name=tax_deducted]', m.el).value)) { taxManual = false; fromReceived(); } showTax(); showBal(); });
+  $('[name=gross]', m.el).addEventListener('input', () => { fromGross(); showTax(); showBal(); });
+  $('[name=tax_rate]', m.el).addEventListener('input', () => { taxManual = false; if (parseNum($('[name=gross]', m.el).value)) fromGross(); else fromReceived(); showTax(); showBal(); });
+  $('[name=tax_deducted]', m.el).addEventListener('input', () => { taxManual = true; $('[name=gross]', m.el).value = ''; showTax(); showBal(); });
+  $('[name=amount]', m.el).addEventListener('input', () => { $('[name=gross]', m.el).value = ''; fromReceived(); showTax(); });
   const showBal = () => {
     const box = $('[data-bal]', m.el);
-    const amt = parseNum($('[name=amount]', m.el).value) || 0;
+    const amt = (parseNum($('[name=amount]', m.el).value) || 0) + (taxNow() || 0);
     if (st.party_type === 'other') { box.innerHTML = ''; return; }
     const id = +$(`[name=${st.party_type}_id]`, m.el).value;
     const p = balances[st.party_type].find(x => x.id === id);
     if (!p) { box.innerHTML = ''; return; }
     let bal = p.balance;
     const same = row && row.party_type === st.party_type && (row.customer_id === id || row.supplier_id === id);
-    if (same) bal += st.party_type === 'customer' ? (row.direction === 'in' ? row.amount : -row.amount) : (row.direction === 'out' ? row.amount : -row.amount);
+    if (same) bal += st.party_type === 'customer' ? (row.direction === 'in' ? row.amount + (row.tax_deducted || 0) : -row.amount) : (row.direction === 'out' ? row.amount : -row.amount);
     const effect = st.party_type === 'customer' ? (st.direction === 'in' ? -amt : amt) : (st.direction === 'out' ? -amt : amt);
     box.innerHTML = `<div class="okbox" style="margin:0">Balance ${same ? 'before this entry' : 'now'}: <b>Rs ${money(Math.abs(bal))}${bal < -0.005 ? ' advance' : ''}</b>${amt ? `<br>After this entry: <b>Rs ${money(Math.abs(bal + effect))}${bal + effect < -0.005 ? ' advance' : ''}</b>` : ''}</div>`;
   };
-  const setDir = v => { st.direction = v; $$('[data-dir] button', m.el).forEach(b => b.classList.toggle('on', b.dataset.v === v)); showBal(); };
+  const setDir = v => { st.direction = v; $$('[data-dir] button', m.el).forEach(b => b.classList.toggle('on', b.dataset.v === v)); showTax(); showBal(); };
   const setPt = v => {
     st.party_type = v;
     $$('[data-pt] button', m.el).forEach(b => b.classList.toggle('on', b.dataset.v === v));
     $('[data-wc]', m.el).style.display = v === 'customer' ? '' : 'none';
     $('[data-ws]', m.el).style.display = v === 'supplier' ? '' : 'none';
     $('[data-wo]', m.el).style.display = v === 'other' ? '' : 'none';
-    showBal();
+    showTax(); showBal();
   };
   $$('[data-dir] button', m.el).forEach(b => b.onclick = () => { setDir(b.dataset.v); if (!row) setPt(b.dataset.v === 'in' ? 'customer' : 'supplier'); });
   $$('[data-pt] button', m.el).forEach(b => b.onclick = () => setPt(b.dataset.v));
@@ -204,8 +247,10 @@ export async function paymentForm({ row = null, direction = 'in', customer = nul
       amount: parseNum($('[name=amount]', m.el).value), reference: $('[name=reference]', m.el).value, description: $('[name=description]', m.el).value,
       customer_id: st.party_type === 'customer' ? +$('[name=customer_id]', m.el).value || null : null,
       supplier_id: st.party_type === 'supplier' ? +$('[name=supplier_id]', m.el).value || null : null,
-      category_account_id: st.party_type === 'other' ? +$('[name=category_account_id]', m.el).value || null : null };
+      category_account_id: st.party_type === 'other' ? +$('[name=category_account_id]', m.el).value || null : null,
+      tax_deducted: taxNow() };
     if (!(body.amount > 0)) return toast('Enter the amount', true);
+    if (Number.isNaN(body.tax_deducted) || body.tax_deducted < 0) return toast('Enter a valid income tax amount', true);
     if (st.party_type === 'customer' && !body.customer_id) return toast('Choose the customer', true);
     if (st.party_type === 'supplier' && !body.supplier_id) return toast('Choose the supplier', true);
     if (st.party_type === 'other' && !body.category_account_id) return toast('Choose the account head', true);
@@ -219,7 +264,7 @@ export async function paymentForm({ row = null, direction = 'in', customer = nul
   };
   $('[data-save]', m.el).onclick = () => save();
   const sn = $('[data-savenew]', m.el); if (sn) sn.onclick = () => save(true);
-  const dl = $('[data-del]', m.el); if (dl) dl.onclick = async () => { if (await confirmDelete(`this entry of Rs ${money(row.amount)}`, `/api/payments/${row.id}`, after)) m.close(); };
+  const dl = $('[data-del]', m.el); if (dl) dl.onclick = async () => { if (await confirmDelete(`this entry of Rs ${money(row.amount)}${row.tax_deducted ? ` (and its income tax of Rs ${money(row.tax_deducted)})` : ''}`, `/api/payments/${row.id}`, after)) m.close(); };
 }
 
 // ================================================================ EXPENSES

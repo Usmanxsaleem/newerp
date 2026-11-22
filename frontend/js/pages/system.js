@@ -142,6 +142,7 @@ export async function renderSettings(el, params) {
       body.innerHTML = `<div class="panel" style="max-width:760px"><div class="panel-title">Company details (printed on invoices & reports)</div><form>${formHTML([
         { name: 'company_name', label: 'Company name', col: 12 }, { name: 'company_address', label: 'Address', col: 12 }, { name: 'company_phone', label: 'Phone', col: 6 }, { name: 'company_ntn', label: 'NTN / STRN', col: 6 },
         { name: 'invoice_prefix', label: 'Invoice number prefix', col: 4, help: 'e.g. INV- gives INV-0001' }, { name: 'default_gst_rate', label: 'Default GST %', col: 4 }, { name: 'currency', label: 'Currency', col: 4 },
+        { name: 'income_tax_rate', label: 'Income tax deducted by customers %', col: 6, help: 'Filled in automatically on a customer receipt when you tick "Income tax deducted". Default 5.5' },
         { name: 'invoice_footer', label: 'Invoice footer text', col: 12 }], s)}</form><div class="row end" style="margin-top:12px"><button class="btn primary" data-save>Save</button></div></div>`;
       $('[data-save]', body).onclick = async () => { await guard(() => put('/api/settings', readForm($('form', body))), 'Saved'); invalidate(); $('#brandName').textContent = $('[name=company_name]', body).value || 'NewERP'; };
     } else if (tab === 'backup') {

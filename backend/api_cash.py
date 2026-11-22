@@ -22,6 +22,7 @@ class PaymentIn(BaseModel):
     amount: float
     reference: str = ''
     description: str = ''
+    tax_deducted: float = 0  # income tax the customer withheld (receipts from customers only)
 
 
 def _payment_values(c, x: PaymentIn):
@@ -33,6 +34,11 @@ def _payment_values(c, x: PaymentIn):
     amount = r2(x.amount)
     if amount <= 0:
         bad('Amount must be more than zero.')
+    tax = r2(x.tax_deducted)
+    if tax < 0:
+        bad('Income tax deducted cannot be negative.')
+    if tax and not (x.direction == 'in' and x.party_type == 'customer'):
+        bad('Income tax deducted can only be entered on a receipt from a customer.')
     money_account(c, x.account_id)
     cust = sup = cat = None
     if x.party_type == 'customer':
@@ -47,7 +53,7 @@ def _payment_values(c, x: PaymentIn):
         cat = one(c, "SELECT * FROM accounts WHERE id=? AND kind='' AND code NOT IN ('1100','2000')", (x.category_account_id or 0,))
         if not cat:
             bad('Choose the account / head for this entry (e.g. Other Income, a loan, an expense head).')
-    return d, amount, cust, sup, cat
+    return d, amount, cust, sup, cat, tax
 
 
 def _payment_label(p):
@@ -98,13 +104,13 @@ def payment_get(pid: int):
 @router.post('/payments')
 def payment_create(x: PaymentIn):
     with tx() as c:
-        d, amount, cust, sup, cat = _payment_values(c, x)
+        d, amount, cust, sup, cat, tax = _payment_values(c, x)
         require_open(c, d)
-        pid = c.execute('INSERT INTO payments(date,direction,party_type,customer_id,supplier_id,category_account_id,account_id,amount,reference,description) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        pid = c.execute('INSERT INTO payments(date,direction,party_type,customer_id,supplier_id,category_account_id,account_id,amount,reference,description,tax_deducted) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                         (d, x.direction, x.party_type, cust['id'] if cust else None, sup['id'] if sup else None, cat['id'] if cat else None,
-                         x.account_id, amount, text(x.reference), text(x.description))).lastrowid
+                         x.account_id, amount, text(x.reference), text(x.description), tax)).lastrowid
         who = (cust or sup or cat or {}).get('name', '')
-        audit(c, 'create', 'receipt' if x.direction == 'in' else 'payment', pid, f'{who} {amount:,.2f}', x.model_dump())
+        audit(c, 'create', 'receipt' if x.direction == 'in' else 'payment', pid, f'{who} {amount:,.2f}' + (f' + income tax {tax:,.2f}' if tax else ''), x.model_dump())
         bal = None
         if cust:
             bal = books.customer_balances(c).get(cust['id'])
@@ -118,15 +124,17 @@ def payment_update(pid: int, x: PaymentIn):
     with tx() as c:
         old = exists(c, 'payments', pid)
         require_open(c, old['date'])
-        d, amount, cust, sup, cat = _payment_values(c, x)
+        d, amount, cust, sup, cat, tax = _payment_values(c, x)
         require_open(c, d)
         if old['sale_id'] or old['purchase_id']:
             # Linked to an invoice's "paid now": keep the party consistent with that document.
             if (old['customer_id'] or None) != (cust['id'] if cust else None) or (old['supplier_id'] or None) != (sup['id'] if sup else None) or old['direction'] != x.direction:
                 bad('This payment was entered with an invoice/bill. Change the party from that invoice/bill instead.', 409)
-        c.execute('UPDATE payments SET date=?,direction=?,party_type=?,customer_id=?,supplier_id=?,category_account_id=?,account_id=?,amount=?,reference=?,description=? WHERE id=?',
+            if tax:
+                bad('This payment was entered with an invoice. To record income tax deducted, enter it on a separate receipt in Cash & Bank.', 409)
+        c.execute('UPDATE payments SET date=?,direction=?,party_type=?,customer_id=?,supplier_id=?,category_account_id=?,account_id=?,amount=?,reference=?,description=?,tax_deducted=? WHERE id=?',
                   (d, x.direction, x.party_type, cust['id'] if cust else None, sup['id'] if sup else None, cat['id'] if cat else None,
-                   x.account_id, amount, text(x.reference), text(x.description), pid))
+                   x.account_id, amount, text(x.reference), text(x.description), tax, pid))
         audit(c, 'update', 'receipt' if x.direction == 'in' else 'payment', pid, f"{old['amount']:,.2f} → {amount:,.2f}", {'before': old, 'after': x.model_dump()})
     return {'ok': True}
 

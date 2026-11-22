@@ -3,7 +3,7 @@
 ; backups in Documents\NewERP Backups, so installing a newer version or uninstalling never deletes data.
 #define AppVersion GetEnv("NEWERP_VERSION")
 #if AppVersion == ""
-  #define AppVersion "4.1.0"
+  #define AppVersion "4.2.0"
 #endif
 
 [Setup]

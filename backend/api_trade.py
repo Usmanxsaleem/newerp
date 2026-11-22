@@ -274,6 +274,7 @@ class PurchaseIn(BaseModel):
     lines: list[PurchaseLineIn] = []
     paid_now: PaidNowIn | None = None
     notes: str = ''
+    add_to_stock: bool = True  # False = enter the bill in the supplier ledger only, stock is not changed
 
 
 def _purchase_values(c, x: PurchaseIn):
@@ -338,7 +339,7 @@ def _purchase_dict(c, pid):
 @router.get('/purchases')
 def purchases_list(start: str = '', end: str = '', supplier_id: int | None = None, kind: str = '', q: str = ''):
     with ro() as c:
-        sql = '''SELECT p.id, p.date, p.bill_no, p.kind, p.purchase_type, p.subtotal, p.gst_amount, p.total, p.notes, p.supplier_id, s.name supplier,
+        sql = '''SELECT p.id, p.date, p.bill_no, p.kind, p.purchase_type, p.subtotal, p.gst_amount, p.total, p.notes, p.supplier_id, s.name supplier, p.add_to_stock,
                  (SELECT GROUP_CONCAT(pr.name || ' × ' || printf('%g', l.qty) || ' ' || pr.unit, ', ') FROM purchase_lines l JOIN products pr ON pr.id=l.product_id WHERE l.purchase_id=p.id) items
                  FROM purchases p JOIN suppliers s ON s.id=p.supplier_id WHERE 1=1'''
         args = []
@@ -382,12 +383,12 @@ def purchase_create(x: PurchaseIn):
         bill = text(x.bill_no)
         if bill and one(c, 'SELECT id FROM purchases WHERE supplier_id=? AND bill_no=? AND kind=?', (sup['id'], bill, x.kind)):
             bad(f'Bill number {bill} from {sup["name"]} is already entered.', 409)
-        pid = c.execute('INSERT INTO purchases(date,bill_no,supplier_id,kind,purchase_type,gst_rate,subtotal,gst_amount,total,notes) VALUES(?,?,?,?,?,?,?,?,?,?)',
-                        (d, bill, sup['id'], x.kind, x.purchase_type, gst_rate, subtotal, gst, total, x.notes or '')).lastrowid
+        pid = c.execute('INSERT INTO purchases(date,bill_no,supplier_id,kind,purchase_type,gst_rate,subtotal,gst_amount,total,notes,add_to_stock) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                        (d, bill, sup['id'], x.kind, x.purchase_type, gst_rate, subtotal, gst, total, x.notes or '', int(x.add_to_stock))).lastrowid
         if not bill:
             c.execute('UPDATE purchases SET bill_no=? WHERE id=?', (('PUR-' if x.kind == 'purchase' else 'PRET-') + f'{pid:04d}', pid))
         _write_purchase(c, pid, x, d, sup, lines, paid)
-        if x.kind == 'return':
+        if x.kind == 'return' and x.add_to_stock:
             assert_not_negative(c, [l['product_id'] for l in lines], 'This purchase return')
         audit(c, 'create', 'purchase' if x.kind == 'purchase' else 'purchase-return', pid, f'{bill} {sup["name"]} {total:,.2f}', x.model_dump())
         return _purchase_dict(c, pid)
@@ -406,8 +407,8 @@ def purchase_update(pid: int, x: PurchaseIn):
             bad(f'Bill number {bill} from {sup["name"]} is already entered.', 409)
         before = _purchase_dict(c, pid)
         affected = [l['product_id'] for l in before['lines']] + [l['product_id'] for l in lines]
-        c.execute("UPDATE purchases SET date=?,bill_no=?,supplier_id=?,purchase_type=?,gst_rate=?,subtotal=?,gst_amount=?,total=?,notes=?,updated_at=datetime('now','localtime') WHERE id=?",
-                  (d, bill, sup['id'], x.purchase_type, gst_rate, subtotal, gst, total, x.notes or '', pid))
+        c.execute("UPDATE purchases SET date=?,bill_no=?,supplier_id=?,purchase_type=?,gst_rate=?,subtotal=?,gst_amount=?,total=?,notes=?,add_to_stock=?,updated_at=datetime('now','localtime') WHERE id=?",
+                  (d, bill, sup['id'], x.purchase_type, gst_rate, subtotal, gst, total, x.notes or '', int(x.add_to_stock), pid))
         _write_purchase(c, pid, x, d, sup, lines, paid)
         assert_not_negative(c, affected, 'This change')
         audit(c, 'update', 'purchase', pid, f'{bill} {sup["name"]} {before["total"]:,.2f} → {total:,.2f}', {'before': before, 'after': x.model_dump()})

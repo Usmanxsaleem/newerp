@@ -230,7 +230,7 @@ CUSTOMER_BALANCE_SQL = '''
 SELECT c.id,
   {ob}
   + COALESCE((SELECT SUM(CASE s.kind WHEN 'sale' THEN s.total ELSE -s.total END) FROM sales s WHERE s.customer_id=c.id{d1}),0)
-  - COALESCE((SELECT SUM(CASE p.direction WHEN 'in' THEN p.amount ELSE -p.amount END) FROM payments p WHERE p.party_type='customer' AND p.customer_id=c.id{d2}),0) bal
+  - COALESCE((SELECT SUM(CASE p.direction WHEN 'in' THEN p.amount + p.tax_deducted ELSE -p.amount END) FROM payments p WHERE p.party_type='customer' AND p.customer_id=c.id{d2}),0) bal
 FROM customers c'''
 
 SUPPLIER_BALANCE_SQL = '''
@@ -291,6 +291,10 @@ def customer_ledger(c, customer_id: int, start=None, end=None):
         desc = (p['description'] or '') + (f" ({p['account']})" if p['account'] else '')
         if p['direction'] == 'in':
             entries.append({'date': p['date'], 'type': 'Payment received', 'ref': p['reference'], 'description': desc.strip(), 'debit': 0, 'credit': p['amount'], 'source': 'payment', 'source_id': p['id'], 'order': 2})
+            if p['tax_deducted']:
+                # kept right after its receipt (same sort key, stable sort)
+                entries.append({'date': p['date'], 'type': 'Income tax deducted', 'ref': p['reference'], 'description': 'Income tax deducted by customer on this payment',
+                                'debit': 0, 'credit': p['tax_deducted'], 'source': 'payment', 'source_id': p['id'], 'order': 2})
         else:
             entries.append({'date': p['date'], 'type': 'Refund paid', 'ref': p['reference'], 'description': desc.strip(), 'debit': p['amount'], 'credit': 0, 'source': 'payment', 'source_id': p['id'], 'order': 2})
     return _ledger_rows(entries, start, end, {'party': cu})
@@ -353,7 +357,7 @@ def invoice_status(c, customer_id: int | None = None, as_of: str | None = None) 
         cu = one(c, 'SELECT opening_balance, opening_date FROM customers WHERE id=?', (cid,))
         if not cu:
             continue
-        credit = r2(scalar(c, "SELECT COALESCE(SUM(CASE direction WHEN 'in' THEN amount ELSE -amount END),0) FROM payments WHERE party_type='customer' AND customer_id=? AND date<=?", (cid, d)))
+        credit = r2(scalar(c, "SELECT COALESCE(SUM(CASE direction WHEN 'in' THEN amount + tax_deducted ELSE -amount END),0) FROM payments WHERE party_type='customer' AND customer_id=? AND date<=?", (cid, d)))
         credit += r2(scalar(c, "SELECT COALESCE(SUM(total),0) FROM sales WHERE customer_id=? AND kind='return' AND date<=?", (cid, d)))
         ob = float(cu['opening_balance'] or 0) if cu['opening_date'] <= d else 0.0
         if ob < 0:

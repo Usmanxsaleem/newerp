@@ -68,7 +68,7 @@ Run as the desktop app: `.venv/bin/pip install -r requirements-desktop.txt && .v
 
 **Option A — GitHub Actions (no Windows PC needed):** push this folder to a private GitHub repo, open
 *Actions → Build Windows installer → Run workflow*. Download the artifact `NewERP-Windows`: it contains
-`NewERP-Setup-4.1.0.exe` (send this to the client) and `NewERP-Portable.zip`.
+`NewERP-Setup-4.2.0.exe` (send this to the client) and `NewERP-Portable.zip`.
 Pushing a tag such as `v4.0.1` also builds automatically.
 
 **Option B — on any Windows 10/11 PC with Python 3.12 x64:**
@@ -78,7 +78,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m PyInstaller --noconfirm --clean packaging\NewERP.spec
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\NewERP.iss
 ```
-The installer is written to `dist\NewERP-Setup-4.1.0.exe`.
+The installer is written to `dist\NewERP-Setup-4.2.0.exe`.
 
 ### Updating the client later
 Bump the version (`backend/api_system.py` `VERSION`, `packaging/NewERP.iss`, `packaging/version_info.txt`),

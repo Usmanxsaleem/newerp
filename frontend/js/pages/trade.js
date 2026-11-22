@@ -298,7 +298,7 @@ export async function saleForm({ id = null, kind = 'sale', party = null, after }
 
 // ================================================================ PURCHASES
 export async function renderPurchases(el, params) {
-  setHeader('Purchases', 'Purchase bills. Every bill adds the items into stock and increases the supplier balance & payables.',
+  setHeader('Purchases', 'Purchase bills increase the supplier balance & payables and add the items to stock. Untick "Also add these items to stock" on a bill to leave stock unchanged.',
     `<button class="btn" data-ret>+ Purchase return</button><button class="btn primary" data-new>+ New purchase</button>`);
   el.innerHTML = `<div class="panel"><div class="row" style="margin-bottom:10px"><div data-range></div><div style="width:240px" data-sf></div></div><div data-list></div></div>`;
   const L = await lookups();
@@ -314,6 +314,7 @@ export async function renderPurchases(el, params) {
         { key: 'date', label: 'Date', type: 'date' },
         { key: 'bill_no', label: 'Bill #', render: r => `<b>${esc(r.bill_no)}</b>${r.kind === 'return' ? ' <span class="badge blue">return</span>' : ''}` },
         { key: 'supplier', label: 'Supplier' },
+        { key: 'add_to_stock', label: 'Stock', render: r => r.add_to_stock ? '<span class="badge green">in stock</span>' : '<span class="badge">bill only</span>', exportValue: r => r.add_to_stock ? 'Added to stock' : 'Bill only' },
         { key: 'items', label: 'Items', cls: 'wrap' },
         { key: 'total', label: 'Total', type: 'money', total: true, value: r => r.kind === 'return' ? -r.total : r.total },
         { key: 'paid', label: 'Paid', type: 'money', total: true },
@@ -325,7 +326,7 @@ export async function renderPurchases(el, params) {
     });
     t.onAct((a, r) => {
       if (a === 'edit') purchaseForm({ id: r.id, after: load });
-      if (a === 'del') confirmDelete(`bill ${r.bill_no} (${r.supplier}). The items will be removed from stock`, `/api/purchases/${r.id}`, load);
+      if (a === 'del') confirmDelete(`bill ${r.bill_no} (${r.supplier})${r.add_to_stock ? (r.kind === 'return' ? '. The returned items will go back into stock' : '. The items will be removed from stock') : ''}`, `/api/purchases/${r.id}`, load);
     });
   };
   range = rangeFilter($('[data-range]', el), { preset: 'month', key: 'purchases', onChange: load });
@@ -354,7 +355,8 @@ export async function purchaseForm({ id = null, kind = 'purchase', party = null,
         <div class="f c4"><span style="font-size:12px;font-weight:600;color:#4b566b">Tax type</span><div class="row"><div class="seg" data-type><button type="button" data-v="unregistered">Unregistered (no GST)</button><button type="button" data-v="registered">Registered (GST)</button></div>
           <input class="i num" style="width:70px" data-num name="gst_rate"> <span>%</span></div></div>
       </div>
-      <div class="hint" style="margin-top:12px">${isRet ? 'Returned items are taken OUT of stock and the supplier balance goes down.' : 'Items on this bill are ADDED to stock automatically.'}</div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" name="add_to_stock" ${!p || p.add_to_stock ? 'checked' : ''}> ${isRet ? 'Also take these items OUT of stock' : 'Also add these items to stock'}</label>
+      <div class="hint" style="margin-top:6px" data-stockhint></div>
       <table class="lines"><thead><tr><th style="width:40%">Item</th><th>In stock</th><th>Quantity</th><th>Rate</th><th class="right">Amount</th><th></th></tr></thead><tbody data-lines></tbody></table>
       <button type="button" class="btn sm" data-addline>+ Add item</button>
       <div class="row" style="align-items:flex-start;margin-top:14px">
@@ -372,6 +374,14 @@ export async function purchaseForm({ id = null, kind = 'purchase', party = null,
   if (p?.paid_now) $('[name=paid_account]', m.el).value = p.paid_now.account_id;
   const lines = $('[data-lines]', m.el);
   let supBalance = 0, origTotal = p ? p.total : 0;
+  const stockBox = $('[name=add_to_stock]', m.el);
+  const stockHint = () => {
+    $('[data-stockhint]', m.el).textContent = stockBox.checked
+      ? (isRet ? 'Returned items are taken OUT of stock and the supplier balance goes down.' : 'Items on this bill are ADDED to stock and the supplier balance goes up.')
+      : (isRet ? 'Only the supplier balance goes down. Stock is not changed.' : 'Only the supplier ledger and balance are updated. Stock is not changed (you can add it later with Stock IN on the Stocks page).');
+  };
+  stockBox.addEventListener('change', stockHint);
+  stockHint();
   const addLine = (l = {}) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td>${comboHTML('product_id', opts(L.products, { sub: x => x.category === 'raw' ? 'raw material' : x.category }), l.product_id || '', 'Type item…')}</td>
@@ -443,14 +453,14 @@ export async function purchaseForm({ id = null, kind = 'purchase', party = null,
   const save = async mode => {
     const ls = collect();
     const body = { date: $('[name=date]', m.el).value, bill_no: $('[name=bill_no]', m.el).value.trim(), supplier_id: +$('[name=supplier_id]', m.el).value || 0, kind,
-      purchase_type: st.type, gst_rate: st.type === 'registered' ? st.gst : 0, lines: ls, notes: $('[name=notes]', m.el).value,
+      purchase_type: st.type, gst_rate: st.type === 'registered' ? st.gst : 0, lines: ls, notes: $('[name=notes]', m.el).value, add_to_stock: stockBox.checked,
       paid_now: { amount: parseNum($('[name=paid_amount]', m.el).value) || 0, account_id: +$('[name=paid_account]', m.el).value } };
     if (!body.supplier_id) return toast('Choose a supplier', true);
     if (ls.some(l => !l.product_id)) return toast('Choose an item on every line (or remove the empty line)', true);
     $$('.modal-foot .btn', m.el).forEach(b => b.disabled = true);
     try {
       const r = id ? await put(`/api/purchases/${id}`, body) : await post('/api/purchases', body);
-      toast(`Bill ${r.bill_no} saved — stock updated, supplier balance is now Rs ${money(r.supplier_balance)}`);
+      toast(`Bill ${r.bill_no} saved${r.add_to_stock ? ', stock updated' : ' (stock not changed)'}. Supplier balance is now Rs ${money(r.supplier_balance)}`);
       invalidate();
       m.close();
       after && await after();
